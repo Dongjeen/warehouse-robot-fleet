@@ -177,6 +177,9 @@ class Fleet:
 
     # -------------------------------------------------------------- watchdog
     async def run_watchdog(self) -> None:
+        # Grace period after start-up: state loaded from the DB is from before the
+        # restart, so give robots time to send fresh telemetry before judging them.
+        await asyncio.sleep(self.settings.offline_after_s)
         while True:
             await asyncio.sleep(2)
             try:

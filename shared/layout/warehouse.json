@@ -10,7 +10,7 @@
     {"id": "R-B", "type": "rack", "name": "Rack B", "rect": [8, 7.4, 22, 2.2]},
     {"id": "R-C", "type": "rack", "name": "Rack C", "rect": [8, 12.4, 22, 2.2]},
     {"id": "R-D", "type": "rack", "name": "Rack D", "rect": [8, 17.4, 22, 2.2]},
-    {"id": "CHG", "type": "charger", "name": "Charging area", "rect": [0.8, 1, 2.4, 6.2]},
+    {"id": "CHG", "type": "charger", "name": "Chargers", "rect": [0.8, 1, 2.4, 6.2]},
     {"id": "PACK-1", "type": "dropoff", "name": "Pack station 1", "rect": [35.5, 2.5, 3, 3]},
     {"id": "PACK-2", "type": "dropoff", "name": "Pack station 2", "rect": [35.5, 18.5, 3, 3]},
     {"id": "NOGO-1", "type": "no_go", "name": "Maintenance area", "rect": [34, 9, 5, 5]}
