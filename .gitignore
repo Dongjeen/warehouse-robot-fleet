@@ -1,0 +1,19 @@
+# secrets / local config
+.env
+*.pem
+*.key
+infra/mosquitto/passwd
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+# node
+node_modules/
+dist/
+# os / editor
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,16 @@
+# Backend: reads every robot topic, is the only account that may send commands/config.
+user backend
+topic read wh/#
+topic read $SYS/#
+topic write wh/+/robots/+/cmd
+topic write wh/+/robots/+/config
+
+# Robots: %u is the MQTT username, which is the robot id (e.g. AMR-01).
+# A robot can only write and read under its own id.
+pattern write wh/+/robots/%u/telemetry
+pattern write wh/+/robots/%u/status
+pattern write wh/+/robots/%u/events
+pattern write wh/+/robots/%u/cmd/ack
+pattern write wh/+/robots/%u/config/ack
+pattern read wh/+/robots/%u/cmd
+pattern read wh/+/robots/%u/config

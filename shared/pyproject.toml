@@ -1,0 +1,13 @@
+[project]
+name = "fleet-schemas"
+version = "0.1.0"
+description = "Shared MQTT message models and topic helpers for the warehouse robot fleet"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.14,<3"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["fleet_schemas"]
