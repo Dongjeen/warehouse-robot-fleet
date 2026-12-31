@@ -13,13 +13,16 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from fleet_schemas import RobotEvent, StatusMessage, Telemetry, parse_topic
+from fleet_schemas import ConfigAck, RobotConfig, RobotEvent, StatusMessage, Telemetry, parse_topic, robot_topic
 
 from .config import Settings
 from .db import SessionLocal
 from .layout import Layout
 from .live import LiveHub
 from .models import Event, Robot, RobotState, TelemetrySample
+from .setup import service as setup_service
+from .setup.bootstrap import bootstrap
+from .setup.mqtt_accounts import write_password_file
 from .state import RobotSnapshot, Verdict, apply, find_silent, judge
 
 log = logging.getLogger("fleet")
@@ -32,29 +35,32 @@ def utcnow() -> datetime:
 
 
 class Fleet:
-    def __init__(self, settings: Settings, layout: Layout, hub: LiveHub) -> None:
+    def __init__(self, settings: Settings, seed_layout: Layout, hub: LiveHub) -> None:
         self.settings = settings
-        self.layout = layout
+        self.seed_layout = seed_layout  # only used to bootstrap an empty database
         self.hub = hub
         self.snapshots: dict[str, RobotSnapshot] = {}
         self.mqtt_connected = False
+        self.robot_ids: set[str] = set()
+        self.map_size: tuple[float, float] = (seed_layout.width_m, seed_layout.height_m)
+        self.layout_version: int | None = None
+        self.configs: dict[str, RobotConfig] = {}
+        self._client: aiomqtt.Client | None = None
+        self._published_configs: dict[str, str] = {}  # robot id -> config_id last sent
         self._last_sample: dict[str, datetime] = {}
         self._last_push: dict[str, datetime] = {}
         self._low_battery_warned: set[str] = set()
         self._rejected_counts: dict[tuple[str | None, str], int] = {}
 
+    def contains(self, x: float, y: float) -> bool:
+        w, h = self.map_size
+        return 0 <= x <= w and 0 <= y <= h
+
     # ------------------------------------------------------------------ setup
     async def seed_and_load(self) -> None:
-        """Register layout robots and load the last known state from the DB."""
+        """Bootstrap an empty database, then load the registry and last known robot states."""
         async with SessionLocal() as db:
-            for r in self.layout.raw["robots"]:
-                stmt = insert(Robot).values(id=r["id"], model=r["model"], max_speed_mps=r["max_speed_mps"])
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=[Robot.id],
-                    set_={"model": stmt.excluded.model, "max_speed_mps": stmt.excluded.max_speed_mps},
-                )
-                await db.execute(stmt)
-            await db.commit()
+            await bootstrap(db, self.seed_layout)
             rows = (await db.execute(select(RobotState))).scalars().all()
         for row in rows:
             self.snapshots[row.robot_id] = RobotSnapshot(
@@ -71,6 +77,43 @@ class Fleet:
                 last_seen_at=row.last_seen_at,
                 online=row.online,
             )
+        await self.reload()
+
+    async def reload(self) -> None:
+        """Re-read robots and the published layout after a setup change, write the broker's
+        robot password file and send any changed config to the robots."""
+        async with SessionLocal() as db:
+            self.robot_ids = set((await db.execute(select(Robot.id))).scalars().all())
+            layout = await setup_service.published_layout(db)
+            if layout is not None:
+                self.map_size = (layout.width_m, layout.height_m)
+                self.layout_version = layout.version
+            self.configs = await setup_service.current_configs(db)
+            entries = await setup_service.password_entries(db)
+        if not write_password_file(self.settings.mqtt_accounts_file, entries):
+            log.info("no shared MQTT accounts directory (%s); skipping password file", self.settings.mqtt_accounts_file)
+        for rid in [r for r in self.snapshots if r not in self.robot_ids]:
+            del self.snapshots[rid]  # robot was deleted from the registry
+            await self.hub.broadcast({"type": "robot_removed", "robot_id": rid})
+        await self.publish_configs()
+
+    async def publish_configs(self, force: bool = False) -> None:
+        """Retained config per robot. Only changed configs are sent unless `force`
+        (after every (re)connect). Deleted robots get an empty retained message, which clears it."""
+        client = self._client
+        if client is None:
+            return  # sent on the next connect
+        site = self.settings.site_id
+        try:
+            for rid, cfg in self.configs.items():
+                if force or self._published_configs.get(rid) != cfg.config_id:
+                    await client.publish(robot_topic(site, rid, "config"), cfg.model_dump_json(), qos=1, retain=True)
+                    self._published_configs[rid] = cfg.config_id
+            for rid in [r for r in self._published_configs if r not in self.configs]:
+                await client.publish(robot_topic(site, rid, "config"), b"", qos=1, retain=True)
+                del self._published_configs[rid]
+        except aiomqtt.MqttError as exc:
+            log.warning("could not publish configs (%s); will retry on reconnect", exc)
 
     # ------------------------------------------------------------------ MQTT
     async def run_mqtt(self) -> None:
@@ -90,8 +133,11 @@ class Fleet:
                     await client.subscribe(f"{base}/telemetry", qos=0)
                     await client.subscribe(f"{base}/status", qos=1)
                     await client.subscribe(f"{base}/events", qos=1)
+                    await client.subscribe(f"{base}/config/ack", qos=1)
                     self.mqtt_connected = True
+                    self._client = client
                     log.info("MQTT connected to %s:%s", s.mqtt_host, s.mqtt_port)
+                    await self.publish_configs(force=True)
                     async for message in client.messages:
                         try:
                             await self.handle(str(message.topic), message.payload)
@@ -99,6 +145,7 @@ class Fleet:
                             log.exception("failed to handle message on %s", message.topic)
             except aiomqtt.MqttError as exc:
                 self.mqtt_connected = False
+                self._client = None
                 log.warning("MQTT connection lost (%s); retrying in 3 s", exc)
                 await asyncio.sleep(3)
 
@@ -120,13 +167,15 @@ class Fleet:
                 await self.on_status(info.robot_id, StatusMessage.model_validate(data))
             elif info.kind == "events":
                 await self.on_robot_event(info.robot_id, RobotEvent.model_validate(data))
+            elif info.kind == "config/ack":
+                await self.on_config_ack(info.robot_id, ConfigAck.model_validate(data))
         except ValidationError as exc:
             errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()[:5]]
             await self._reject(info.robot_id, "invalid_message", {"kind": info.kind, "errors": errors})
 
     async def on_telemetry(self, robot_id: str, msg: Telemetry) -> None:
         prev = self.snapshots.get(robot_id)
-        verdict = judge(msg, robot_id, prev, self.layout.robot_ids, self.layout.contains)
+        verdict = judge(msg, robot_id, prev, self.robot_ids, self.contains)
         if verdict is Verdict.STALE:
             return  # old, re-ordered message: ignore quietly
         if verdict is not Verdict.ACCEPT:
@@ -160,7 +209,7 @@ class Fleet:
         await self._push(snap, force=status_changed)
 
     async def on_status(self, robot_id: str, msg: StatusMessage) -> None:
-        if robot_id not in self.layout.robot_ids:
+        if robot_id not in self.robot_ids:
             await self._reject(robot_id, "unknown_robot", {"kind": "status"})
             return
         # "online" needs no action: the next telemetry message marks the robot online.
@@ -168,12 +217,32 @@ class Fleet:
             await self._mark_offline(robot_id, reason="lwt_or_disconnect")
 
     async def on_robot_event(self, robot_id: str, msg: RobotEvent) -> None:
-        if robot_id not in self.layout.robot_ids:
+        if robot_id not in self.robot_ids:
             await self._reject(robot_id, "unknown_robot", {"kind": "events"})
             return
         async with SessionLocal() as db:
             db.add(Event(robot_id=robot_id, type=msg.type, severity=msg.severity, payload=msg.detail))
             await db.commit()
+
+    async def on_config_ack(self, robot_id: str, msg: ConfigAck) -> None:
+        if robot_id not in self.robot_ids:
+            await self._reject(robot_id, "unknown_robot", {"kind": "config/ack"})
+            return
+        async with SessionLocal() as db:
+            robot = await db.get(Robot, robot_id)
+            robot.applied_config_id = msg.config_id
+            robot.applied_layout_version = msg.layout_version
+            robot.applied_at = utcnow()
+            robot.config_error = None if msg.ok else (msg.error or "robot refused the config")
+            if not msg.ok:
+                db.add(Event(robot_id=robot_id, type="config_rejected", severity="error",
+                             payload={"layout_version": msg.layout_version, "error": robot.config_error}))
+            await db.commit()
+        expected = self.configs.get(robot_id)
+        await self.hub.broadcast({
+            "type": "config_ack", "robot_id": robot_id, "layout_version": msg.layout_version, "ok": msg.ok,
+            "current": expected is not None and expected.config_id == msg.config_id,
+        })
 
     # -------------------------------------------------------------- watchdog
     async def run_watchdog(self) -> None:

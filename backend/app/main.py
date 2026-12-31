@@ -3,7 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from sqlalchemy import select, text
 
 from .config import get_settings
@@ -11,7 +11,9 @@ from .db import SessionLocal
 from .fleet import Fleet
 from .layout import get_layout
 from .live import LiveHub
-from .models import Event, TelemetrySample
+from .models import Event, MapImage, TelemetrySample
+from .setup import api as setup_api
+from .setup import service as setup_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -31,7 +33,9 @@ async def lifespan(app: FastAPI):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-app = FastAPI(title="Warehouse Robot Fleet", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Warehouse Robot Fleet", version="0.2.0", lifespan=lifespan)
+app.include_router(setup_api.router)
+setup_api.bind(lambda: _fleet(), hub)
 
 
 def _fleet() -> Fleet:
@@ -53,7 +57,25 @@ async def health():
 
 @app.get("/api/layout")
 async def layout():
-    return get_layout().public()
+    """The published layout the live dashboard draws (made on the setup screen)."""
+    async with SessionLocal() as db:
+        data = await setup_service.public_layout(db)
+    if data is None:
+        raise HTTPException(404, "no layout published yet")
+    return data
+
+
+@app.get("/api/map-images/{image_id}")
+async def map_image(image_id: int):
+    async with SessionLocal() as db:
+        img = await db.get(MapImage, image_id)
+    if img is None:
+        raise HTTPException(404, "image not found")
+    return Response(img.data, media_type=img.content_type, headers={
+        "Cache-Control": "public, max-age=31536000, immutable",  # an image id never changes content
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'",
+    })
 
 
 @app.get("/api/robots")

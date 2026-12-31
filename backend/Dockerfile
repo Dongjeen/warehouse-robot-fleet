@@ -8,7 +8,7 @@ COPY shared/layout /app/layout
 COPY backend/alembic.ini ./
 COPY backend/alembic ./alembic
 COPY backend/app ./app
-RUN useradd --create-home api
+RUN useradd --create-home api && mkdir -p /var/lib/fleet/mqtt && chown api /var/lib/fleet/mqtt
 USER api
 EXPOSE 8000
 CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]

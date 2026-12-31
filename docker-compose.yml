@@ -11,6 +11,7 @@ services:
     volumes:
       - ./infra/mosquitto:/fleet:ro
       - mqtt-data:/mosquitto/data
+      - mqtt-accounts:/fleet-accounts:ro   # robots.passwd written by the backend (hashes only)
     ports:
       - "127.0.0.1:1883:1883"   # for MQTT Explorer / mosquitto_sub from your laptop
     healthcheck:
@@ -42,6 +43,8 @@ services:
       MQTT_USERNAME: backend
       MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD}
       SITE_ID: ${SITE_ID:-site01}
+    volumes:
+      - mqtt-accounts:/var/lib/fleet/mqtt
     depends_on:
       db: { condition: service_healthy }
       mqtt: { condition: service_healthy }
@@ -77,3 +80,4 @@ services:
 volumes:
   mqtt-data:
   db-data:
+  mqtt-accounts:

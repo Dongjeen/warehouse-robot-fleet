@@ -7,12 +7,15 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://fleet:fleet@localhost:5432/fleet"
+    db_null_pool: bool = False
     mqtt_host: str = "localhost"
     mqtt_port: int = 1883
     mqtt_username: str = "backend"
     mqtt_backend_password: str = ""
     site_id: str = "site01"
-    layout_file: str = "/app/layout/warehouse.json"
+    layout_file: str = "/app/layout/warehouse.json"  # seed for an empty database
+    # robots.passwd for the broker, on a volume shared with the mosquitto container
+    mqtt_accounts_file: str = "/var/lib/fleet/mqtt/robots.passwd"
 
     # A robot that sends nothing for this long is shown as offline.
     offline_after_s: float = 10.0

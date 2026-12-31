@@ -1,6 +1,19 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, Index, Integer, String, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -9,14 +22,26 @@ class Base(DeclarativeBase):
 
 
 class Robot(Base):
-    """Registered robots. In phase 1 they are seeded from the layout file;
-    phase 3 adds a registration screen."""
+    """Registered robots. Added on the commissioning screen (step 4); the three demo
+    robots from shared/layout/warehouse.json are inserted on first start."""
 
     __tablename__ = "robots"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     model: Mapped[str] = mapped_column(String(64))
     max_speed_mps: Mapped[float] = mapped_column(Float)
+    payload_kg: Mapped[float] = mapped_column(Float, server_default="100")
+    battery_warn_pct: Mapped[float] = mapped_column(Float, server_default="30")
+    battery_return_pct: Mapped[float] = mapped_column(Float, server_default="20")
+    home_charger_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # PBKDF2 hash in Mosquitto's own format. NULL = demo robot that uses the shared
+    # bootstrap password from .env. The plain password is shown once and never stored.
+    mqtt_password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    credentials_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied_config_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    applied_layout_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    config_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -65,4 +90,112 @@ class Event(Base):
     type: Mapped[str] = mapped_column(String(64))
     severity: Mapped[str] = mapped_column(String(16))
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --------------------------------------------------------------------------
+# Commissioning (setup screen). Coordinates are meters, origin top-left.
+# --------------------------------------------------------------------------
+
+
+class MapImage(Base):
+    """Uploaded floor plan (PNG or JPEG). Shared by every layout version that uses it."""
+
+    __tablename__ = "map_images"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    content_type: Mapped[str] = mapped_column(String(32))
+    width_px: Mapped[int] = mapped_column(Integer)
+    height_px: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Layout(Base):
+    """One version of the warehouse map. Only a draft can be edited; publishing gives it
+    the next version number, and the previous published version becomes archived."""
+
+    __tablename__ = "layouts"
+    __table_args__ = (
+        # at most one draft at a time, and version numbers never repeat
+        Index("uq_layouts_one_draft", "status", unique=True, postgresql_where=text("status = 'draft'")),
+        UniqueConstraint("version", name="uq_layouts_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(16))  # draft | published | archived
+    version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    based_on_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    width_m: Mapped[float] = mapped_column(Float)
+    height_m: Mapped[float] = mapped_column(Float)
+    grid_size_m: Mapped[float] = mapped_column(Float, server_default="0.5")
+    map_image_id: Mapped[int | None] = mapped_column(ForeignKey("map_images.id"), nullable=True)
+    meters_per_px: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Zone(Base):
+    """Everything drawn in step 2: racks, pickup and drop-off points, chargers, no-go areas."""
+
+    __tablename__ = "zones"
+    __table_args__ = (UniqueConstraint("layout_id", "key", name="uq_zones_layout_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    layout_id: Mapped[int] = mapped_column(ForeignKey("layouts.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(32))  # stable id shown to people, e.g. R-A, CHG-1
+    type: Mapped[str] = mapped_column(String(16))  # rack | pickup | dropoff | charger | no_go
+    name: Mapped[str] = mapped_column(String(80))
+    rect: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [x, y, w, h]
+    points: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [[x, y], ...] for no-go polygons
+    heading_deg: Mapped[float] = mapped_column(Float, server_default="0")
+    # racks only
+    bays: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    levels: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    access_side: Mapped[str | None] = mapped_column(String(8), nullable=True)  # north|south|east|west
+    code_prefix: Mapped[str | None] = mapped_column(String(1), nullable=True)  # letter used for WMS codes
+
+
+class RackSlot(Base):
+    """One storage cell of a rack (bay x level), with the point where a robot stops."""
+
+    __tablename__ = "rack_slots"
+    __table_args__ = (UniqueConstraint("zone_id", "bay", "level", name="uq_slots_zone_bay_level"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    zone_id: Mapped[int] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), index=True)
+    bay: Mapped[int] = mapped_column(Integer)
+    level: Mapped[int] = mapped_column(Integer)
+    access_x: Mapped[float] = mapped_column(Float)
+    access_y: Mapped[float] = mapped_column(Float)
+
+
+class WmsLocation(Base):
+    """WMS location code (e.g. A-03-02) mapped to a rack slot, per layout version."""
+
+    __tablename__ = "wms_locations"
+    __table_args__ = (
+        UniqueConstraint("layout_id", "code", name="uq_wms_layout_code"),
+        UniqueConstraint("rack_slot_id", name="uq_wms_slot"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    layout_id: Mapped[int] = mapped_column(ForeignKey("layouts.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(32))
+    rack_slot_id: Mapped[int] = mapped_column(ForeignKey("rack_slots.id", ondelete="CASCADE"))
+
+
+class AuditLog(Base):
+    """Who published a layout, registered a robot or re-issued credentials, and when."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str] = mapped_column(String(128))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
