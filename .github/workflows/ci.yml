@@ -60,5 +60,7 @@ jobs:
             sleep 2
           done
           docker compose logs; exit 1
+      - name: setup flow (publish v2, robots confirm, per-robot login)
+        run: ./scripts/smoke-setup.sh || (docker compose logs backend mqtt; exit 1)
       - if: always()
         run: docker compose down -v

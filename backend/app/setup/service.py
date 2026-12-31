@@ -621,7 +621,7 @@ async def robots_for_setup(db: AsyncSession, configs: dict, online: dict[str, bo
             "id": r.id, "model": r.model, "max_speed_mps": r.max_speed_mps, "payload_kg": r.payload_kg,
             "battery_warn_pct": r.battery_warn_pct, "battery_return_pct": r.battery_return_pct,
             "home_charger_key": r.home_charger_key,
-            "credentials": "own password" if r.mqtt_password_hash else "demo password from .env",
+            "credentials": "own password" if r.mqtt_password_hash else "demo password",
             "credentials_issued_at": r.credentials_issued_at.isoformat() if r.credentials_issued_at else None,
             "online": online.get(r.id, False),
             "config": {"state": state, "expected_layout_version": expected.layout_version if expected else None,

@@ -47,6 +47,14 @@ def test_unmapped_slot_blocks_publishing():
     assert "mapping" in f and f["mapping"]["items"] == ["R-A bay 2 level 3"]
 
 
+def test_many_unmapped_slots_are_summed_up_per_rack():
+    d = seed_layout()
+    for s in d.slots:
+        if s.rack_key == "R-B":
+            s.code = None
+    assert failed(validate(d))["mapping"]["items"] == ["R-B: 33 slots without a code"]
+
+
 def test_no_go_over_a_rack_is_reported():
     d = seed_layout()
     d.zones.append(ZoneData(key="NG-9", type="no_go", name="spill", points=[[10, 3], [12, 3], [11, 6]]))

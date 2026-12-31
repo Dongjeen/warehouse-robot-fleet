@@ -6,6 +6,9 @@ export function useLiveFleet() {
   const [robots, setRobots] = useState<Record<string, RobotState>>({});
   const [link, setLink] = useState<LinkState>("connecting");
   const [alertTick, setAlertTick] = useState(0);
+  // bumps whenever a layout is published or a robot answers a config: setup screens refetch
+  const [setupTick, setSetupTick] = useState(0);
+  const [layoutVersion, setLayoutVersion] = useState<number | null>(null);
   const retry = useRef(0);
 
   useEffect(() => {
@@ -28,6 +31,18 @@ export function useLiveFleet() {
           setRobots((prev) => ({ ...prev, [msg.robot.robot_id]: msg.robot }));
         } else if (msg.type === "alert") {
           setAlertTick((t) => t + 1); // event list refetches
+        } else if (msg.type === "layout_published") {
+          setLayoutVersion(msg.version);
+          setSetupTick((t) => t + 1);
+        } else if (msg.type === "config_ack" || msg.type === "robots_changed") {
+          setSetupTick((t) => t + 1);
+        } else if (msg.type === "robot_removed") {
+          setRobots((prev) => {
+            const next = { ...prev };
+            delete next[msg.robot_id];
+            return next;
+          });
+          setSetupTick((t) => t + 1);
         }
       };
       ws.onclose = () => {
@@ -46,5 +61,5 @@ export function useLiveFleet() {
     };
   }, []);
 
-  return { robots, link, alertTick };
+  return { robots, link, alertTick, setupTick, layoutVersion };
 }

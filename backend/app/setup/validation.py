@@ -149,7 +149,14 @@ def _check_mapping(d: LayoutData) -> Check:
         return c
     unmapped = [s for s in d.slots if not s.code]
     bad = [s for s in d.slots if s.code and not valid_code(s.code)]
-    c.items = [f"{s.rack_key} bay {s.bay} level {s.level}" for s in unmapped]
+    by_rack: dict[str, list[SlotData]] = {}
+    for s in unmapped:
+        by_rack.setdefault(s.rack_key, []).append(s)
+    for rack, missing in by_rack.items():
+        if len(missing) <= 3:
+            c.items += [f"{rack} bay {s.bay} level {s.level}" for s in missing]
+        else:
+            c.items.append(f"{rack}: {len(missing)} slots without a code")
     c.items += [f"{s.code}: bad format" for s in bad]
     c.ok = not c.items
     c.detail = f"{len(d.slots) - len(unmapped)} of {len(d.slots)} slots mapped"
