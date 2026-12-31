@@ -321,7 +321,8 @@ class Dispatcher:
         new = states.after_task_failure(order.status, order.attempts, self.s.max_attempts)
         service.set_status(db, order, new, robot_id=task.robot_id, now=now,
                            detail={"reason": reason, "task_id": task.wire_id, "attempt": order.attempts})
-        db.add(Event(robot_id=task.robot_id, type="task_failed" if task_status == "failed" else "cmd_ack_timeout",
+        kind = "cmd_ack_timeout" if task_status == "timed_out" else f"order_{new}"  # order_requeued / order_failed
+        db.add(Event(robot_id=task.robot_id, type=kind,
                      severity="warning" if new == states.REQUEUED else "error",
                      payload={"task_id": task.wire_id, "wms_order_id": order.wms_order_id, "reason": reason,
                               "order_status": new}))

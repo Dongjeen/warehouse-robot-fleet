@@ -1,10 +1,13 @@
-import type { RobotState } from "../types";
+import type { Order, RobotState } from "../types";
+import { ORDER_LABEL } from "../orderStatus";
 import { STATUS_COLOR, STATUS_LABEL, batteryColor } from "../status";
 
 interface Props {
   robots: RobotState[];
   selected: string | null;
   onSelect: (id: string) => void;
+  orders?: Record<string, Order>; // robot id -> the order it is working on
+  colors?: Record<string, string>;
 }
 
 function ago(iso: string): string {
@@ -12,7 +15,7 @@ function ago(iso: string): string {
   return s < 60 ? `${s}s ago` : `${Math.round(s / 60)}m ago`;
 }
 
-export function RobotList({ robots, selected, onSelect }: Props) {
+export function RobotList({ robots, selected, onSelect, orders = {}, colors = {} }: Props) {
   if (robots.length === 0) return <p className="muted">Waiting for the first telemetry…</p>;
   return (
     <ul className="robot-list">
@@ -36,6 +39,13 @@ export function RobotList({ robots, selected, onSelect }: Props) {
               <div><dt>Speed</dt><dd>{r.speed_mps.toFixed(1)} m/s</dd></div>
               <div><dt>Last seen</dt><dd>{ago(r.last_seen_at)}</dd></div>
             </dl>
+            {orders[r.robot_id] && (
+              <p className="robot-job" style={{ borderColor: colors[r.robot_id] }}>
+                {ORDER_LABEL[orders[r.robot_id].status]} <span className="mono">{orders[r.robot_id].location_code}</span>
+                {" → "}{orders[r.robot_id].dropoff}
+                <span className="muted"> · {orders[r.robot_id].wms_order_id}</span>
+              </p>
+            )}
           </button>
         </li>
       ))}

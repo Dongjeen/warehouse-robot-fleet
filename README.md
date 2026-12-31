@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/Dongjeen/warehouse-robot-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/Dongjeen/warehouse-robot-fleet/actions/workflows/ci.yml)
 
-Virtual AMR (autonomous mobile robot) fleet for a warehouse: simulated robots publish their state over **MQTT**, a **FastAPI** backend validates and stores it in **PostgreSQL**, and a **React** dashboard shows every robot moving on the warehouse map in real time. A **commissioning (setup) screen** brings a new site online: floor plan and scale, racks and stop points, WMS location codes, robot registration with per-robot credentials, then a validated, versioned layout pushed to every robot.
+Virtual AMR (autonomous mobile robot) fleet for a warehouse: simulated robots publish their state over **MQTT**, a **FastAPI** backend validates and stores it in **PostgreSQL**, and a **React** dashboard shows every robot moving on the warehouse map in real time. A **commissioning (setup) screen** brings a new site online: floor plan and scale, racks and stop points, WMS location codes, robot registration with per-robot credentials, then a validated, versioned layout pushed to every robot. A **(fake) WMS sends orders**; the backend turns each location code into a stop point, gives the job to the robot with the shortest **A\* path** that has enough battery, follows it through acks and progress events, **re-assigns** it when a robot fails or never answers, and reports every status change back to the WMS by **webhook**.
 
-실제 로봇 없이 노트북 한 대로, 가상 로봇들이 **MQTT**로 상태를 보내고 **FastAPI** 백엔드가 검증·저장한 뒤 **React** 웹 지도에 실시간으로 그리는 창고 로봇 관제 시스템입니다. **세팅(커미셔닝) 화면**에서 도면과 축척, 선반·정차 지점, WMS 로케이션 코드, 로봇 등록(로봇별 접속 정보)을 정하고, 검증을 통과한 레이아웃을 버전으로 배포해 모든 로봇에 내려보냅니다.
+실제 로봇 없이 노트북 한 대로, 가상 로봇들이 **MQTT**로 상태를 보내고 **FastAPI** 백엔드가 검증·저장한 뒤 **React** 웹 지도에 실시간으로 그리는 창고 로봇 관제 시스템입니다. **세팅(커미셔닝) 화면**에서 도면과 축척, 선반·정차 지점, WMS 로케이션 코드, 로봇 등록(로봇별 접속 정보)을 정하고, 검증을 통과한 레이아웃을 버전으로 배포해 모든 로봇에 내려보냅니다. **가짜 WMS가 주문을 보내면** 백엔드가 로케이션 코드를 정차 지점으로 바꾸고, **A\* 경로 거리**가 가장 짧고 배터리가 충분한 로봇에게 작업을 주며, 응답(ack)과 진행 이벤트를 따라가다 로봇이 실패하거나 대답하지 않으면 **다른 로봇에 재배정**하고, 모든 상태 변화를 **웹훅**으로 WMS에 돌려줍니다.
 
-![Live dashboard: three robots moving on the warehouse map](docs/demo.gif)
+![Live dashboard: orders from the fake WMS, each robot driving its A* route to a rack slot and on to a pack station](docs/demo.gif)
 
-> **Status / 진행 상황:** Phases 1–3 of 8 — live telemetry and map, plus the commissioning screens. Order assignment from a WMS, TLS and roles come next ([roadmap](#roadmap--개발-계획)).
-> 8단계 중 3단계(실시간 지도 + 세팅 화면)까지 완료. WMS 주문 배정, TLS·권한은 다음 단계입니다.
+> **Status / 진행 상황:** Phases 1–4 of 8 — live telemetry and map, the commissioning screens, and WMS orders with robot assignment. TLS, login and roles come next ([roadmap](#roadmap--개발-계획)).
+> 8단계 중 4단계(실시간 지도 + 세팅 화면 + WMS 주문 배정)까지 완료. TLS·로그인·권한은 다음 단계입니다.
 
 ---
 
@@ -22,14 +22,15 @@ flowchart LR
     R2[AMR-02]
     R3[AMR-03]
   end
-  R1 & R2 & R3 -- "telemetry 1 Hz · status (LWT)" --> B[(Mosquitto<br/>auth + ACL)]
-  B -- subscribe wh/site01/robots/+/# --> API[FastAPI backend<br/>aiomqtt · Pydantic]
-  API --> DB[(PostgreSQL<br/>robot_state · samples · events)]
-  API -- "WebSocket /ws/live" --> UI[React dashboard<br/>SVG map]
+  R1 & R2 & R3 -- "telemetry 1 Hz · status (LWT) · events · acks" --> B[(Mosquitto<br/>auth + ACL)]
+  B -- subscribe wh/site01/robots/+/# --> API[FastAPI backend<br/>aiomqtt · Pydantic<br/>dispatcher · A*]
+  API --> DB[(PostgreSQL<br/>robots · layouts · orders · tasks<br/>webhook outbox)]
+  API -- "WebSocket /ws/live" --> UI[React dashboard<br/>live map · orders]
   UI -- "REST /api/*" --> API
   Setup["Setup screen<br/>(commissioning)"] -- "REST /api/setup/*" --> API
-  API -- "retained config per robot" --> B
-  B -- "config/ack" --> API
+  API -- "retained config · cmd assign_task / cancel_task" --> B
+  WMS["Fake WMS<br/>(own service)"] -- "POST /api/wms/orders<br/>X-API-Key, idempotent" --> API
+  API -- "webhook: order status" --> WMS
 ```
 
 - **Robots only talk to the broker; the browser only talks to the backend.** Broker credentials never reach the browser, and the simulator can later be swapped for a real robot SDK without touching the UI.
@@ -43,6 +44,8 @@ flowchart LR
 | Broker · 브로커 | Eclipse Mosquitto 2 — no anonymous access, per-account passwords, topic ACL |
 | Backend · 백엔드 | FastAPI, aiomqtt 2.5.1 (pinned), Pydantic 2, SQLAlchemy 2 (async, psycopg 3), Alembic |
 | Setup screen · 세팅 화면 | React SVG editor in meters (draw, drag, resize, polygons, grid snap) — no extra libraries |
+| Orders · 주문 배정 | A\* on the layout's occupancy grid (8 directions, no corner cutting, string-pulled), PostgreSQL row locks + partial unique indexes, transactional outbox for webhooks |
+| Fake WMS · 가짜 WMS | small FastAPI service (`wms/`): sends orders, receives webhooks, shows them on a page |
 | Database · DB | PostgreSQL 16 |
 | Dashboard · 대시보드 | React 19, TypeScript, Vite, SVG map in meters |
 | Run · 실행 | Docker Compose, GitHub Actions CI |
@@ -61,7 +64,9 @@ docker compose up --build
 | Open · 주소 | What · 내용 |
 | --- | --- |
 | http://localhost:8080 | Live dashboard · 실시간 대시보드 |
+| http://localhost:8080/#/orders | Orders screen · 주문 화면 |
 | http://localhost:8080/#/setup | Setup screen · 세팅 화면 |
+| http://localhost:8090 | Fake WMS: orders it sent and the status the webhook reported · 가짜 WMS |
 | http://localhost:8000/docs | API docs (Swagger) · API 문서 |
 | `localhost:1883` | MQTT broker (e.g. MQTT Explorer, user `backend`) · MQTT 브로커 |
 
@@ -75,7 +80,11 @@ docker compose start simulator    # they come back · 다시 온라인
 SIM_DRAIN_MULTIPLIER=8 docker compose up -d simulator   # fast battery drain → low-battery alerts · 배터리 경고 확인
 ./scripts/acl-demo.sh             # AMR-02 tries to spoof AMR-01's telemetry → blocked · 남의 토픽 쓰기 차단 시연
 ./scripts/smoke-setup.sh          # whole setup flow end to end (also runs in CI) · 세팅 전체 흐름 자동 테스트
+curl -X POST "localhost:8090/send?count=10"   # the fake WMS sends 10 orders now · 주문 10건 바로 보내기
+./scripts/smoke-orders.sh         # 11 orders end to end incl. webhooks (CI runs it at SIM_TIME_SCALE=5) · 주문 전체 흐름 자동 테스트
 ```
+
+The fake WMS sends an order every 20 s on its own (`WMS_AUTO_ORDERS_EVERY_S`, 0 = off). 가짜 WMS는 20초마다 주문을 하나씩 보냅니다(0이면 끔).
 
 On first start the database is empty, so the backend imports [`shared/layout/warehouse.json`](shared/layout/warehouse.json) as published layout **v1** and registers the three demo robots. From then on the database is the source of truth.
 처음 켜면 DB가 비어 있으므로 `warehouse.json`을 배포된 레이아웃 v1로 가져오고 데모 로봇 3대를 등록합니다. 그 뒤로는 DB가 기준입니다.
@@ -107,7 +116,7 @@ Bringing robots into a warehouse is mostly matching the building to the company'
 | Racks, no-go areas and stop points don't overlap | error |
 | Every rack slot has a WMS code in the right format | error |
 | Every rack stop point, pickup and drop-off point is **reachable from a charger** (breadth-first search on an occupancy grid; racks and no-go areas plus 0.25 m clearance are blocked) | error |
-| At least one drop-off point (orders need one in phase 4) | warning |
+| At least one drop-off point (orders need one) | warning |
 | Each robot's home charger exists | warning |
 
 ![Step 5: all checks pass, layout v2 published, every robot confirmed it](docs/setup-publish.png)
@@ -133,6 +142,80 @@ docker rm -f sim-AMR-04           # stop it again · 끄기
 - **Uploads are checked by content.** Floor plans are accepted only when the first bytes say PNG or JPEG (SVG is refused because it can carry script), at most 8 MB, and served with `nosniff` and a strict CSP.
   도면은 파일 내용(앞부분 바이트)으로 PNG/JPEG만 받습니다. SVG는 스크립트를 담을 수 있어 받지 않습니다.
 
+## Orders & assignment · 주문과 배정
+
+An order from the WMS only says *which location* (`A-03-02`). The backend turns that into a job a robot can drive, picks the robot, and keeps the WMS informed until the item is at a pack station.
+WMS 주문에는 로케이션 코드(`A-03-02`)만 있습니다. 백엔드가 이것을 로봇이 갈 수 있는 작업으로 바꾸고, 로봇을 고르고, 물건이 포장대에 도착할 때까지 WMS에 상태를 알려줍니다.
+
+```mermaid
+sequenceDiagram
+  participant W as Fake WMS
+  participant API as Backend (dispatcher)
+  participant R as Robot AMR-02
+  W->>API: POST /api/wms/orders {wms_order_id, location_code}
+  API-->>W: 201 (same id again → 200, Idempotent-Replayed)
+  Note over API: location → stop point, nearest drop-off<br/>A* cost per free robot, lock rows, insert task
+  API->>R: cmd assign_task (routes to pickup, drop-off, home)
+  R-->>API: cmd/ack accepted
+  R-->>API: events task_at_pickup · task_picked · task_completed
+  API-->>W: webhook for every status change (outbox, retried)
+```
+
+![Orders screen: an order the first robot never answered, re-queued and delivered by another robot](docs/orders.png)
+
+**Which robot gets the order · 배정 규칙** (`backend/app/orders/planner.py`, unit tested):
+
+1. Every second, and right away when an order arrives or a robot becomes free, waiting orders are taken by priority (9 first), then oldest first.
+   1초마다, 그리고 주문이 들어오거나 로봇이 비면 바로, 우선순위 높은 순·먼저 온 순으로 봅니다.
+2. A robot can take it if it is online, has no task, has applied the published layout, isn't in an error state and its battery is above its return level (a robot topping up on the charger counts if it is above its warning level).
+   온라인, 작업 없음, 최신 레이아웃 적용, 오류 아님, 배터리가 복귀 기준보다 높은 로봇만 후보입니다.
+3. Cost = **A\* path length** robot → pickup + pickup → drop-off, on the same occupancy grid the setup screen uses for its reachability check. Straight-line distance would send the robot on the other side of a 22 m rack.
+   비용은 직선이 아니라 선반과 진입 금지 구역을 돌아가는 **A\* 경로 길이**입니다.
+4. A robot whose battery would end below its return level after the job **and the drive home** is left out (0.1 % per meter, `BATTERY_PCT_PER_M`).
+   작업과 충전소 복귀까지 마친 뒤 배터리가 복귀 기준 아래로 떨어질 로봇은 뺍니다.
+5. Lowest cost wins. The order screen shows, for a waiting order, why each robot was skipped ("busy", "battery would drop to 17 %", ...).
+   비용이 가장 낮은 로봇이 받습니다. 대기 중인 주문은 로봇별로 왜 못 받았는지 화면에 보입니다.
+
+**When something goes wrong · 실패 처리**
+
+| Situation · 상황 | What happens · 처리 |
+| --- | --- |
+| No `cmd/ack` within 3 s | the **same `cmd_id`** is sent again, twice (robots handle a cmd_id once, so a lost ack can't start the job twice) |
+| Still no answer | task `timed_out`, a `cancel_task` goes to that robot in case it wakes up late, the robot gets no work for 60 s, the order is **re-queued** and the next robot that hasn't failed it takes it |
+| Robot refuses (busy, expired, other layout version) or reports `task_failed` before pickup | order re-queued |
+| Robot goes offline, or fails, **after it picked the item** | order **failed** — the item is on that robot, so someone has to go and look (no silent hand-over) |
+| 3 failed attempts, or every robot failed it | order failed, alert on the dashboard |
+| Robot reports a task the backend already closed (it was offline) | backend sends `cancel_task` |
+
+### Design decisions · 설계 결정
+
+- **One active task per robot, enforced by the database.** The assignment runs in one transaction that locks the order (`FOR UPDATE SKIP LOCKED`) and the robot row (`FOR UPDATE`). On top of that, two *partial unique indexes* on `tasks` (`robot_id` and `order_id` `WHERE status IN ('sent','accepted','picking','delivering')`) make a double assignment impossible even if two dispatchers ran at once.
+  배정은 주문 행과 로봇 행을 잠그는 한 트랜잭션에서 하고, 부분 유니크 인덱스로 "로봇 하나에 작업 하나"를 DB가 보장합니다.
+- **Idempotent intake.** `wms_order_id` is unique and the request body is hashed: the same order sent twice comes back as the first one (`200`, `Idempotent-Replayed: true`), the same id with different content is a `409`. Two identical requests at the same instant are caught by the unique constraint.
+  같은 주문을 두 번 보내도 한 번만 저장하고, 같은 ID에 내용이 다르면 409로 거부합니다.
+- **Status changes in one function.** `orders/states.py` lists the allowed transitions; every change goes through `set_status`, which writes the timeline entry and the webhook in the same transaction. A late MQTT message can't move a completed order back to assigned, and a missing event is filled in (`task_picked` without `task_at_pickup` passes through *picking*).
+  상태 변경은 한 함수에서만 하고 허용되지 않은 전환은 거부합니다. 빠진 단계는 순서대로 채웁니다.
+- **Transactional outbox for webhooks.** The webhook row is written with the status change, and a background loop POSTs it with back-off (1, 2, 4 … 60 s). A crash can't lose or invent a notification, and per order the WMS never sees an older status after a newer one. The fake WMS drops repeated `event_id`s.
+  웹훅은 상태 변경과 같은 트랜잭션에 저장해 두었다가 보내므로 서버가 죽어도 빠지거나 거짓 알림이 생기지 않고, 주문별 순서도 지켜집니다.
+- **The backend plans, the robot follows.** Routes are computed on the server (A\*, then *string pulling* so the robot drives a few straight legs instead of a grid staircase) and sent with the command. Swapping the simulator for a real robot SDK means mapping these points to its navigation goals.
+  경로는 서버가 계산해 명령에 담고, 로봇은 그 점들을 따라갑니다.
+- **Time is injectable.** The dispatcher takes a clock, so the tests drive ack timeouts and webhook retries without sleeping.
+  배정 엔진은 시계를 주입받아서 테스트가 실제로 기다리지 않고 타임아웃을 확인합니다.
+
+**Order states · 주문 상태:** `received → assigned → picking → delivering → completed`, with `requeued` (back in the queue), `failed` and `cancelled`.
+
+Try it · 해 보기:
+
+```bash
+curl -X POST "localhost:8090/send?count=10"     # 10 orders from the fake WMS
+open http://localhost:8080/#/orders               # or use "Create order" / "10 random orders" there
+# a robot that never answers: watch its orders move to the others (restarting the simulator
+# resets the robots, so orders they were carrying fail — that's the "item on board" rule)
+SIM_DEAF_ROBOTS=AMR-02 docker compose up -d simulator
+SIM_FAIL_PCT=20 docker compose up -d simulator   # 20 % of pickups fail ("item not found") → re-queued
+SIM_TIME_SCALE=3 docker compose up -d simulator  # everything 3x faster
+```
+
 ## MQTT topics · 토픽
 
 All topics follow `wh/{site}/robots/{robot_id}/...`. 모든 토픽은 한 가지 틀을 씁니다.
@@ -141,14 +224,28 @@ All topics follow `wh/{site}/robots/{robot_id}/...`. 모든 토픽은 한 가지
 | --- | --- | --- | --- | --- |
 | `telemetry` | robot → server | 0 | no | position, heading, speed, battery, status, `seq` — every second |
 | `status` | robot → server | 1 | yes | `online` on connect, `offline` as Last Will |
-| `events` | robot → server | 1 | no | task progress (used from phase 4) |
+| `events` | robot → server | 1 | no | task progress: `task_at_pickup`, `task_picked`, `task_completed`, `task_failed` (+ `task_id`) |
 | `config` | server → robot | 1 | **yes** | published layout version + this robot's settings (speed, battery levels, home charger pose), with a `config_id` |
 | `config/ack` | robot → server | 1 | no | `config_id` and layout version the robot applied |
-| `cmd`, `cmd/ack` | server ↔ robot | 1 | no | commands (phase 4) |
+| `cmd` | server → robot | 1 | no | `assign_task` (pickup, drop-off, three routes) or `cancel_task`, with `cmd_id` and `expires_at`. Only the backend account may write here |
+| `cmd/ack` | robot → server | 1 | no | `cmd_id`, accepted or refused with a reason |
 
 ```json
 {"ts": "2027-01-05T09:12:03.120Z", "seq": 18233, "x": 12.5, "y": 4.0, "heading_deg": 90,
- "speed_mps": 1.2, "battery_pct": 67.4, "status": "moving", "task_id": null}
+ "speed_mps": 1.2, "battery_pct": 67.4, "status": "moving", "task_id": "T-41"}
+```
+
+A command (`.../AMR-01/cmd`) and its ack · 명령과 응답:
+
+```json
+{"cmd_id": "C-3f9a1c0e7b2d", "type": "assign_task", "task_id": "T-41", "order_id": "WMS-33574-011",
+ "issued_at": "2027-01-05T09:12:04Z", "expires_at": "2027-01-05T09:13:04Z", "layout_version": 1,
+ "pickup": {"x": 15.0, "y": 15.2, "location_code": "C-04-01"}, "dropoff": {"x": 37.0, "y": 20.0, "zone": "PACK-2"},
+ "route_to_pickup": [[2.0, 2.03], [7.75, 15.25], [15.0, 15.2]],
+ "route_to_dropoff": [[15.0, 15.2], [32.75, 17.25], [37.0, 20.0]],
+ "route_home": [[37.0, 20.0], [29.75, 11.75], [7.75, 10.25], [2.0, 2.03]]}
+
+{"cmd_id": "C-3f9a1c0e7b2d", "task_id": "T-41", "ts": "2027-01-05T09:12:04.210Z", "accepted": true, "reason": null}
 ```
 
 How the backend handles telemetry · 백엔드 처리 규칙:
@@ -172,23 +269,26 @@ How the backend handles telemetry · 백엔드 처리 규칙:
   토픽 ACL로 로봇은 자기 ID 아래 토픽만 쓰고 읽을 수 있고, 명령은 `backend` 계정만 보낼 수 있습니다.
 - The Mosquitto password file is generated at start-up from `.env`; no passwords or hashes are in Git. 비밀번호 파일은 시작할 때 `.env`로 만들고 Git에는 올리지 않습니다.
 - Ports are bound to `127.0.0.1` only. 포트는 내 컴퓨터(127.0.0.1)에서만 열립니다.
+- The WMS API needs the shared `X-API-Key` (compared in constant time), and the backend sends the same key with its webhooks. Robots accept only commands that haven't expired and handle each `cmd_id` once. WMS API는 공유 키가 필요하고, 로봇은 만료된 명령을 버리며 같은 `cmd_id`는 한 번만 처리합니다.
 
-Not yet (phase 5): TLS on 8883, JWT login with roles (the setup API is admin-only by then; until phase 5 it is reachable only on 127.0.0.1), HMAC-signed WMS calls, X.509 certificates for robots.
-아직 안 한 것(5단계): TLS, JWT 로그인·역할(그때까지 세팅 API는 127.0.0.1에서만 열림), WMS HMAC 서명, 로봇 인증서.
+Not yet (phase 5): TLS on 8883, JWT login with roles (setup = admin, orders and cancel = operator; until phase 5 the setup and order APIs are reachable only on 127.0.0.1), HMAC-signed WMS calls and webhooks with a timestamp, X.509 certificates for robots.
+아직 안 한 것(5단계): TLS, JWT 로그인·역할(그때까지 세팅·주문 API는 127.0.0.1에서만 열림), WMS 요청·웹훅 HMAC 서명, 로봇 인증서.
 
 ## Project structure · 폴더 구조
 
 ```text
 warehouse-robot-fleet/
-├─ simulator/          # virtual robots (paho-mqtt) · 가상 로봇
+├─ simulator/          # virtual robots (paho-mqtt): follow routes, ack commands · 가상 로봇
 ├─ backend/            # FastAPI, MQTT ingest, Alembic migrations, tests · 백엔드
-│  └─ app/setup/       # commissioning: geometry, slots, CSV, validation, configs, API · 세팅 화면 백엔드
-├─ frontend/           # React + TS dashboard and setup screen (src/setup), nginx · 대시보드·세팅 화면
+│  ├─ app/setup/       # commissioning: geometry, slots, CSV, validation, configs, API · 세팅 화면 백엔드
+│  └─ app/orders/      # A* (pathfind), robot choice (planner), states, dispatcher (engine), API · 주문 배정
+├─ frontend/           # React + TS: live map, orders screen, setup screen (src/setup), nginx · 화면
+├─ wms/                # fake WMS: sends orders, receives webhooks · 가짜 WMS
 ├─ shared/
-│  ├─ fleet_schemas/   # MQTT message models + topic helpers · 공용 메시지 모델
-│  └─ layout/          # warehouse.json: seed layout v1 + demo robot routes · 첫 레이아웃과 데모 경로
+│  ├─ fleet_schemas/   # MQTT message models (telemetry, config, commands) + topic helpers · 공용 메시지 모델
+│  └─ layout/          # warehouse.json: seed layout v1 + demo robots · 첫 레이아웃과 데모 로봇
 ├─ infra/mosquitto/    # broker config, ACL, password bootstrap · 브로커 설정
-├─ scripts/            # demos · 시연 스크립트
+├─ scripts/            # demos and end-to-end tests (setup, orders) · 시연·전체 흐름 테스트
 └─ docker-compose.yml
 ```
 
@@ -214,7 +314,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 1. ✅ **Skeleton · 뼈대** — Compose, broker, DB, backend, CI
 2. ✅ **Live telemetry · 실시간 텔레메트리** — 3 simulated robots, state storage, WebSocket, live map
 3. ✅ **Commissioning UI · 세팅 화면** — floor plan and scale, racks/stop points/no-go polygons, WMS location codes (CSV import), robot registration with per-robot credentials, 9 validation checks, versioned publish over retained `config` with per-robot `config/ack`
-4. ⬜ **Orders & assignment · 주문과 배정** — fake WMS, `POST /api/wms/orders` (idempotent), A* path cost, assignment loop with row locking, ack timeout and re-assignment, WMS webhook
+4. ✅ **Orders & assignment · 주문과 배정** — fake WMS, `POST /api/wms/orders` (idempotent), A* path cost, assignment loop with row locking, ack timeout and re-assignment, WMS webhook (outbox), orders screen and routes on the live map
 5. ⬜ **Security · 보안** — TLS 8883, per-robot credentials, JWT roles, HMAC, audit log, automated "spoofing is blocked" test
 6. ⬜ **Operations · 운영 기능** — alerts, charging rules, maintenance mode, robot detail page, fleet pause
 7. ⬜ **Azure deployment · 배포** — Container Apps, Azure Database for PostgreSQL, Key Vault, Event Grid MQTT broker
@@ -222,5 +322,5 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## Limits · 한계
 
-The demo robots follow fixed waypoint loops and newly registered robots park at their home charger until phase 4 gives them orders (no SLAM, no collision avoidance yet). One warehouse, one draft at a time, map origin fixed at the plan's top-left corner, and no login until phase 5.
-데모 로봇은 정해진 경로만 돌고, 새로 등록한 로봇은 4단계에서 주문을 받기 전까지 충전소에 서 있습니다(SLAM·충돌 회피 없음). 창고는 하나, 초안도 한 번에 하나, 원점은 도면 왼쪽 위로 고정이며, 5단계 전까지 로그인이 없습니다.
+Robots don't avoid each other yet: two routes can cross and the simulated robots drive through each other (grid-cell reservation is planned for phase 6, with the charging rules). Assignment is greedy, one order at a time by priority, not a global optimum. The simulator keeps a robot's job in memory, so restarting it drops the jobs (the backend fails or re-queues those orders). No SLAM, one warehouse, one draft at a time, map origin fixed at the plan's top-left corner, and no login until phase 5.
+로봇끼리 충돌 회피는 아직 없어서 경로가 겹치면 가상 로봇이 서로 통과합니다(6단계에서 격자 칸 예약 예정). 배정은 우선순위 순으로 한 건씩 고르는 방식이라 전체 최적은 아닙니다. 시뮬레이터를 다시 켜면 하던 작업을 잊습니다(백엔드가 그 주문을 실패 또는 재배정 처리). SLAM 없음, 창고 하나, 초안 하나, 원점 고정, 5단계 전까지 로그인 없음.
