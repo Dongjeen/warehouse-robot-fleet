@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { accessToken, refresh } from "./auth";
 import type { LinkState, LiveMessage, Order, RobotState } from "./types";
 
-/** Keeps a live map of robot states from the backend WebSocket, reconnecting on drops. */
+/** Keeps a live map of robot states from the backend WebSocket, reconnecting on drops.
+ * The first message on the socket is the access token (a WebSocket can't carry an
+ * Authorization header, and a token in the URL would end up in proxy logs). The server closes
+ * with 4401 when the token runs out; we refresh it and connect again. */
 export function useLiveFleet() {
   const [robots, setRobots] = useState<Record<string, RobotState>>({});
   const [link, setLink] = useState<LinkState>("connecting");
@@ -19,16 +23,19 @@ export function useLiveFleet() {
     let timer: number | undefined;
     let closed = false;
 
-    const connect = () => {
+    const connect = async () => {
+      const token = await accessToken();
+      if (closed) return;
       const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(`${proto}://${location.host}/ws/live`);
       ws.onopen = () => {
-        retry.current = 0;
-        setLink("live");
+        ws?.send(JSON.stringify({ type: "auth", token }));
       };
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data) as LiveMessage;
         if (msg.type === "snapshot") {
+          retry.current = 0;
+          setLink("live");
           setRobots(Object.fromEntries(msg.robots.map((r) => [r.robot_id, r])));
         } else if (msg.type === "robot_state") {
           setRobots((prev) => ({ ...prev, [msg.robot.robot_id]: msg.robot }));
@@ -51,15 +58,16 @@ export function useLiveFleet() {
           setSetupTick((t) => t + 1);
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (closed) return;
         setLink("reconnecting");
+        if (ev.code === 4401) void refresh(); // token ran out: get a new one before reconnecting
         const delay = Math.min(10_000, 500 * 2 ** retry.current++);
-        timer = window.setTimeout(connect, delay);
+        timer = window.setTimeout(() => void connect(), delay);
       };
     };
 
-    connect();
+    void connect();
     return () => {
       closed = true;
       window.clearTimeout(timer);

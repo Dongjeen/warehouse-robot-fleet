@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { authFetch } from "../auth";
 import type { PointerEvent } from "react";
 import type { Pt, Rect, ZoneType } from "../types";
 
@@ -80,12 +82,40 @@ export function MapDefs() {
   );
 }
 
+/** The floor-plan image needs the access token too, so it is fetched and shown as a blob: URL
+ * (an <image href> can't send an Authorization header). */
+function useAuthedImage(url: string | undefined): string | null {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) {
+      setSrc(null);
+      return;
+    }
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    authFetch(url)
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        if (cancelled || !b) return;
+        objectUrl = URL.createObjectURL(b);
+        setSrc(objectUrl);
+      })
+      .catch(() => setSrc(null));
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url]);
+  return src;
+}
+
 export function FloorGrid({ W, H, image }: { W: number; H: number; image?: { url: string; width_m: number; height_m: number } | null }) {
+  const src = useAuthedImage(image?.url);
   return (
     <>
       <rect x={0} y={0} width={W} height={H} className="floor" />
-      {image && (
-        <image href={image.url} x={0} y={0} width={image.width_m} height={image.height_m} preserveAspectRatio="none" className="floor-image" />
+      {image && src && (
+        <image href={src} x={0} y={0} width={image.width_m} height={image.height_m} preserveAspectRatio="none" className="floor-image" />
       )}
       {Array.from({ length: Math.floor(W) + 1 }, (_, i) => (
         <line key={`v${i}`} x1={i} y1={0} x2={i} y2={H} className={i % 5 === 0 ? "grid major" : "grid"} />

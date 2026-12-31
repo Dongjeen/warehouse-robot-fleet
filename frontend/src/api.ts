@@ -1,4 +1,7 @@
-/** Small fetch wrapper: JSON in, JSON out, and the backend's `detail` as the error text. */
+import { authFetch } from "./auth";
+
+/** Small fetch wrapper: JSON in, JSON out, the access token on every request,
+ * and the backend's `detail` as the error text. */
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
     super(message);
@@ -16,7 +19,7 @@ async function request<T>(method: string, url: string, body?: unknown, contentTy
       init.body = JSON.stringify(body);
     }
   }
-  const res = await fetch(url, init);
+  const res = await authFetch(url, init);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   const data = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : undefined;

@@ -8,6 +8,7 @@ interface Props {
   orderUpdates: Record<number, Order>;
   orderTick: number;
   selectedId: number | null;
+  canEdit: boolean; // operator or admin; a viewer only looks
 }
 
 type Filter = "all" | "open" | "completed" | "problems";
@@ -27,7 +28,7 @@ function Pill({ status }: { status: OrderStatus }) {
 }
 
 /** Orders screen: every order from the WMS (or made here), its robot and its timeline. */
-export function OrdersPage({ orderUpdates, orderTick, selectedId }: Props) {
+export function OrdersPage({ orderUpdates, orderTick, selectedId, canEdit }: Props) {
   const [filter, setFilter] = useState<Filter>("all");
   const [refresh, setRefresh] = useState(0);
   const orders = useOrders(orderUpdates, orderTick, "limit=300", refresh);
@@ -47,6 +48,7 @@ export function OrdersPage({ orderUpdates, orderTick, selectedId }: Props) {
   }, [toast]);
 
   const random = async (count: number) => {
+    if (!canEdit) return;
     try {
       await api.post(`/api/orders/random?count=${count}`);
       setToast(`${count} orders sent`);
@@ -73,7 +75,11 @@ export function OrdersPage({ orderUpdates, orderTick, selectedId }: Props) {
             </span>
           )}
         </div>
-        <NewOrder onDone={(msg) => { setToast(msg); setRefresh((r) => r + 1); }} onRandom={random} />
+        {canEdit ? (
+          <NewOrder onDone={(msg) => { setToast(msg); setRefresh((r) => r + 1); }} onRandom={random} />
+        ) : (
+          <p className="muted">You are logged in as a viewer: you can follow orders, an operator creates and cancels them.</p>
+        )}
         {shown.length === 0 ? (
           <p className="muted empty">No orders here yet.</p>
         ) : (
@@ -101,7 +107,7 @@ export function OrdersPage({ orderUpdates, orderTick, selectedId }: Props) {
         )}
       </section>
       <aside className="panel order-detail">
-        {selectedId ? <Detail id={selectedId} tick={orderUpdates[selectedId]} onToast={setToast} /> : (
+        {selectedId ? <Detail id={selectedId} tick={orderUpdates[selectedId]} onToast={setToast} canEdit={canEdit} /> : (
           <p className="muted">Pick an order to see which robot got it, why, and every step it went through.</p>
         )}
       </aside>
@@ -154,7 +160,7 @@ function NewOrder({ onDone, onRandom }: { onDone: (msg: string) => void; onRando
   );
 }
 
-function Detail({ id, tick, onToast }: { id: number; tick: Order | undefined; onToast: (m: string) => void }) {
+function Detail({ id, tick, onToast, canEdit }: { id: number; tick: Order | undefined; onToast: (m: string) => void; canEdit: boolean }) {
   const [d, setD] = useState<OrderDetail | null>(null);
   const [missing, setMissing] = useState(false);
   useEffect(() => {
@@ -222,7 +228,7 @@ function Detail({ id, tick, onToast }: { id: number; tick: Order | undefined; on
           </table>
         </>
       )}
-      {ACTIVE.includes(d.status) && <button className="btn danger" onClick={cancel}>Cancel order</button>}
+      {canEdit && ACTIVE.includes(d.status) && <button className="btn danger" onClick={cancel}>Cancel order</button>}
     </>
   );
 }

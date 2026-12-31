@@ -101,7 +101,7 @@ export interface OrderStats {
 }
 
 export type LiveMessage =
-  | { type: "snapshot"; robots: RobotState[] }
+  | { type: "snapshot"; robots: RobotState[]; user?: { username: string; role: string } }
   | { type: "robot_state"; robot: RobotState }
   | { type: "alert"; robot_id: string; alert: string; severity: string; [k: string]: unknown }
   | { type: "layout_published"; version: number }

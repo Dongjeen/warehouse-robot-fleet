@@ -5,6 +5,7 @@ import { EventList } from "./components/EventList";
 import { ActiveOrders } from "./components/ActiveOrders";
 import { useActiveOrders, useOrderStats } from "./useOrders";
 import { duration, routeColors } from "./orderStatus";
+import { api } from "./api";
 import type { FleetEvent, Layout, Order, RobotState } from "./types";
 
 interface Props {
@@ -25,8 +26,7 @@ export function Dashboard({ robots, alertTick, layoutVersion, onLayout, orderUpd
 
   // reload the map whenever a new layout version is published on the setup screen
   useEffect(() => {
-    fetch("/api/layout")
-      .then((r) => (r.ok ? r.json() : null))
+    api.get<Layout>("/api/layout")
       .then((l) => {
         setLayout(l);
         onLayout(l);
@@ -36,7 +36,7 @@ export function Dashboard({ robots, alertTick, layoutVersion, onLayout, orderUpd
 
   useEffect(() => {
     const load = () =>
-      fetch("/api/events?limit=30").then((r) => r.json()).then(setEvents).catch(() => undefined);
+      api.get<FleetEvent[]>("/api/events?limit=30").then(setEvents).catch(() => undefined);
     load();
     const id = window.setInterval(load, 5000);
     return () => window.clearInterval(id);
