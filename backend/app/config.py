@@ -9,9 +9,14 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://fleet:fleet@localhost:5432/fleet"
     db_null_pool: bool = False
     mqtt_host: str = "localhost"
-    mqtt_port: int = 1883
+    mqtt_port: int = 8883
     mqtt_username: str = "backend"
     mqtt_backend_password: str = ""
+    # CA certificate that signed the broker's TLS certificate. Empty = plain MQTT (only for
+    # running the backend outside Docker against a broker without TLS).
+    mqtt_ca_file: str = ""
+    # Secret the demo robots' own passwords are derived from (see setup/mqtt_accounts.py).
+    mqtt_demo_robot_secret: str = ""
     site_id: str = "site01"
     layout_file: str = "/app/layout/warehouse.json"  # seed for an empty database
     # robots.passwd for the broker, on a volume shared with the mosquitto container
@@ -24,9 +29,30 @@ class Settings(BaseSettings):
     # Push at most one position per robot per this interval to browsers.
     ws_min_interval_s: float = 0.9
 
-    # ---- orders (phase 4)
-    # Key the WMS sends in the X-API-Key header (phase 5 adds an HMAC signature).
-    wms_api_key: str = ""
+    # ---- login (phase 5)
+    # Signs the access tokens (HS256). At least 32 characters; the backend refuses to start without it.
+    jwt_secret: str = ""
+    access_token_ttl_s: int = 15 * 60  # short: a stolen access token is useful for 15 minutes at most
+    refresh_token_ttl_s: int = 12 * 3600  # one shift; every refresh rotates it
+    # Refresh cookie gets the Secure flag (send over HTTPS only). Turn on behind HTTPS (Azure).
+    cookie_secure: bool = False
+    # Browsers may open the live WebSocket only from these origins (blocks cross-site WebSocket hijacking).
+    allowed_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
+    password_iterations: int = 600_000  # PBKDF2-SHA256, OWASP 2023 recommendation
+    login_max_failures: int = 5  # wrong passwords per user name within the window below
+    login_max_failures_per_client: int = 30  # from one client address, for any user names
+    login_window_s: int = 15 * 60
+    # Users created on first start (only if they don't exist yet). Empty = not created.
+    fleet_admin_password: str = ""
+    fleet_operator_password: str = ""
+    fleet_viewer_password: str = ""
+
+    # ---- orders (phase 4) and signed WMS calls (phase 5)
+    # Keys the WMS signs its requests with: "key-id:secret[,key-id:secret]" (two = rotation).
+    wms_hmac_keys: str = ""
+    # Secret the backend signs its webhooks with (key id "fleet"). The WMS checks it.
+    wms_webhook_secret: str = ""
+    wms_max_body_bytes: int = 64 * 1024
     # Where order status changes are POSTed. Empty = no webhook.
     wms_webhook_url: str = ""
     assign_every_s: float = 1.0

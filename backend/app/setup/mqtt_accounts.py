@@ -14,6 +14,8 @@ import os
 import secrets
 import tempfile
 
+from fleet_schemas.demo_credentials import demo_password  # noqa: F401  (re-exported)
+
 ITERATIONS = 20_000  # same default as mosquitto_passwd 2.x ($7$ = PBKDF2-SHA512)
 SALT_BYTES = 64
 

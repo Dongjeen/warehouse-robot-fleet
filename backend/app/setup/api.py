@@ -1,16 +1,17 @@
 """REST API for the setup (commissioning) screen: /api/setup/*
 
-Phase 3 has no login yet: these routes are reachable only on 127.0.0.1 (see
-docker-compose.yml). Phase 5 puts them behind a JWT with the admin role.
+Every route needs a logged-in user with the admin role (auth/deps.py): commissioning
+changes what every robot does, and it hands out robot passwords.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..auth import deps
 from ..db import SessionLocal
 from ..live import LiveHub
 from . import service
@@ -20,7 +21,7 @@ from .service import SetupError
 if TYPE_CHECKING:
     from ..fleet import Fleet
 
-router = APIRouter(prefix="/api/setup", tags=["setup"])
+router = APIRouter(prefix="/api/setup", tags=["setup"], dependencies=[Depends(deps.admin)])
 _ctx: dict = {}
 
 
@@ -280,7 +281,8 @@ def _credentials(robot_id: str, password: str) -> dict:
     return {
         "username": robot_id,
         "password": password,
-        "broker": "mqtt:1883 inside Docker Compose, localhost:1883 from your computer",
+        "broker": "mqtts://mqtt:8883 inside Docker Compose, mqtts://localhost:8883 from your computer (TLS only)",
+        "ca_certificate": "trust the CA in the pki-public volume (scripts/export-ca.sh writes it to ./ca.crt)",
         "topic_prefix": f"wh/{_fleet().settings.site_id}/robots/{robot_id}/",
         "simulator_command": (f"docker compose run -d --name sim-{robot_id} -e SIM_ROBOT_ID={robot_id} "
                               f"-e SIM_ROBOT_PASSWORD='{password}' simulator"),

@@ -1,21 +1,32 @@
 name: warehouse-robot-fleet
 
 services:
+  pki:  # one-shot: makes the dev CA and the broker's TLS certificate (infra/pki/gen-certs.sh)
+    build:
+      context: infra/pki
+    environment:
+      MQTT_TLS_EXTRA_SANS: ${MQTT_TLS_EXTRA_SANS:-}
+    volumes:
+      - pki-ca:/ca           # CA key: only this container ever mounts it
+      - pki-broker:/broker   # server key + certificate: only the broker
+      - pki-public:/public   # ca.crt: every MQTT client
+
   mqtt:
     image: eclipse-mosquitto:2
     entrypoint: ["/bin/sh", "/fleet/entrypoint.sh"]
     environment:
       MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD:?copy .env.example to .env}
-      MQTT_ROBOT_PASSWORD: ${MQTT_ROBOT_PASSWORD:?copy .env.example to .env}
-      ROBOT_IDS: "AMR-01 AMR-02 AMR-03"
     volumes:
       - ./infra/mosquitto:/fleet:ro
+      - pki-broker:/pki:ro
       - mqtt-data:/mosquitto/data
       - mqtt-accounts:/fleet-accounts:ro   # robots.passwd written by the backend (hashes only)
+    depends_on:
+      pki: { condition: service_completed_successfully }
     ports:
-      - "127.0.0.1:1883:1883"   # for MQTT Explorer / mosquitto_sub from your laptop
+      - "127.0.0.1:8883:8883"   # MQTT over TLS for MQTT Explorer / mosquitto_sub (scripts/export-ca.sh)
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_sub -h localhost -u backend -P \"$$MQTT_BACKEND_PASSWORD\" -t '$$SYS/broker/version' -C 1 -W 5"]
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 8883 --cafile /pki/ca.crt -u backend -P \"$$MQTT_BACKEND_PASSWORD\" -t '$$SYS/broker/version' -C 1 -W 5"]
       interval: 5s
       retries: 10
 
@@ -39,14 +50,24 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-fleet}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fleet}
       MQTT_HOST: mqtt
-      MQTT_PORT: 1883
+      MQTT_PORT: 8883
+      MQTT_CA_FILE: /pki/ca.crt
       MQTT_USERNAME: backend
       MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD}
+      MQTT_DEMO_ROBOT_SECRET: ${MQTT_DEMO_ROBOT_SECRET:?add MQTT_DEMO_ROBOT_SECRET to .env (see .env.example)}
       SITE_ID: ${SITE_ID:-site01}
-      WMS_API_KEY: ${WMS_API_KEY:?add WMS_API_KEY to .env (see .env.example)}
+      JWT_SECRET: ${JWT_SECRET:?add JWT_SECRET to .env (see .env.example)}
+      FLEET_ADMIN_PASSWORD: ${FLEET_ADMIN_PASSWORD:-}
+      FLEET_OPERATOR_PASSWORD: ${FLEET_OPERATOR_PASSWORD:-}
+      FLEET_VIEWER_PASSWORD: ${FLEET_VIEWER_PASSWORD:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      WMS_HMAC_KEYS: ${WMS_HMAC_KEY_ID:-wms-1}:${WMS_HMAC_SECRET:?add WMS_HMAC_SECRET to .env (see .env.example)}
+      WMS_WEBHOOK_SECRET: ${WMS_WEBHOOK_SECRET:?add WMS_WEBHOOK_SECRET to .env (see .env.example)}
       WMS_WEBHOOK_URL: http://wms:8090/webhook
     volumes:
       - mqtt-accounts:/var/lib/fleet/mqtt
+      - pki-public:/pki:ro
     depends_on:
       db: { condition: service_healthy }
       mqtt: { condition: service_healthy }
@@ -63,13 +84,16 @@ services:
       dockerfile: simulator/Dockerfile
     environment:
       MQTT_HOST: mqtt
-      MQTT_PORT: 1883
-      MQTT_ROBOT_PASSWORD: ${MQTT_ROBOT_PASSWORD}
+      MQTT_PORT: 8883
+      MQTT_CA_FILE: /pki/ca.crt
+      MQTT_DEMO_ROBOT_SECRET: ${MQTT_DEMO_ROBOT_SECRET}
       SITE_ID: ${SITE_ID:-site01}
       SIM_DRAIN_MULTIPLIER: ${SIM_DRAIN_MULTIPLIER:-1.0}
       SIM_TIME_SCALE: ${SIM_TIME_SCALE:-1.0}
       SIM_DEAF_ROBOTS: ${SIM_DEAF_ROBOTS:-}
       SIM_FAIL_PCT: ${SIM_FAIL_PCT:-0}
+    volumes:
+      - pki-public:/pki:ro
     depends_on:
       mqtt: { condition: service_healthy }
       backend: { condition: service_healthy }
@@ -80,7 +104,9 @@ services:
       dockerfile: wms/Dockerfile
     environment:
       FLEET_API: http://backend:8000
-      WMS_API_KEY: ${WMS_API_KEY}
+      WMS_HMAC_KEY_ID: ${WMS_HMAC_KEY_ID:-wms-1}
+      WMS_HMAC_SECRET: ${WMS_HMAC_SECRET}
+      WMS_WEBHOOK_SECRET: ${WMS_WEBHOOK_SECRET}
       WMS_AUTO_ORDERS_EVERY_S: ${WMS_AUTO_ORDERS_EVERY_S:-20}
     depends_on:
       backend: { condition: service_healthy }
@@ -103,3 +129,6 @@ volumes:
   mqtt-data:
   db-data:
   mqtt-accounts:
+  pki-ca:
+  pki-broker:
+  pki-public:

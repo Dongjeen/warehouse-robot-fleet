@@ -3,10 +3,15 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from sqlalchemy import select, text
 
-from .config import get_settings
+from fleet_schemas import signing
+
+from .auth import api as auth_api
+from .auth import deps
+from .auth.users import bootstrap_users
+from .config import Settings, get_settings
 from .db import SessionLocal
 from .fleet import Fleet
 from .layout import get_layout
@@ -18,6 +23,7 @@ from .setup import api as setup_api
 from .setup import service as setup_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("main")
 
 hub = LiveHub()
 fleet: Fleet | None = None
@@ -28,6 +34,11 @@ dispatcher: Dispatcher | None = None
 async def lifespan(app: FastAPI):
     global fleet, dispatcher
     settings = get_settings()
+    check_secrets(settings)
+    async with SessionLocal() as db:
+        if made := await bootstrap_users(db, settings):
+            log.info("created users from .env: %s", ", ".join(made))
+        await db.commit()
     fleet = Fleet(settings, get_layout(), hub)
     dispatcher = Dispatcher(settings, fleet, hub, publish=fleet.publish_cmd)
     fleet.dispatcher = dispatcher
@@ -40,10 +51,29 @@ async def lifespan(app: FastAPI):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-app = FastAPI(title="Warehouse Robot Fleet", version="0.3.0", lifespan=lifespan)
+def check_secrets(s: Settings) -> None:
+    """Refuse to start with missing or too short secrets instead of running half protected."""
+    problems = []
+    if len(s.jwt_secret) < 32:
+        problems.append("JWT_SECRET must be at least 32 characters")
+    try:
+        if not signing.parse_keys(s.wms_hmac_keys):
+            problems.append("WMS_HMAC_KEYS is empty")
+    except ValueError as exc:
+        problems.append(f"WMS_HMAC_KEYS: {exc}")
+    if s.wms_webhook_url and len(s.wms_webhook_secret) < 16:
+        problems.append("WMS_WEBHOOK_SECRET must be at least 16 characters")
+    if problems:
+        raise RuntimeError("; ".join(problems) + " (see .env.example)")
+
+
+app = FastAPI(title="Warehouse Robot Fleet", version="0.5.0", lifespan=lifespan)
+app.include_router(auth_api.auth)
+app.include_router(auth_api.admin_api)
 app.include_router(setup_api.router)
 app.include_router(orders_api.wms)
 app.include_router(orders_api.orders)
+VIEWER = [Depends(deps.viewer)]
 setup_api.bind(lambda: _fleet(), hub)
 orders_api.bind(lambda: _dispatcher())
 
@@ -70,7 +100,7 @@ async def health():
     return {"db": db_ok, "mqtt": f.mqtt_connected, "robots_tracked": len(f.snapshots), "browsers": hub.count}
 
 
-@app.get("/api/layout")
+@app.get("/api/layout", dependencies=VIEWER)
 async def layout():
     """The published layout the live dashboard draws (made on the setup screen)."""
     async with SessionLocal() as db:
@@ -80,25 +110,25 @@ async def layout():
     return data
 
 
-@app.get("/api/map-images/{image_id}")
+@app.get("/api/map-images/{image_id}", dependencies=VIEWER)
 async def map_image(image_id: int):
     async with SessionLocal() as db:
         img = await db.get(MapImage, image_id)
     if img is None:
         raise HTTPException(404, "image not found")
     return Response(img.data, media_type=img.content_type, headers={
-        "Cache-Control": "public, max-age=31536000, immutable",  # an image id never changes content
+        "Cache-Control": "private, max-age=31536000, immutable",  # an image id never changes content
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'",
     })
 
 
-@app.get("/api/robots")
+@app.get("/api/robots", dependencies=VIEWER)
 async def robots():
     return [s.to_wire() for s in sorted(_fleet().snapshots.values(), key=lambda s: s.robot_id)]
 
 
-@app.get("/api/robots/{robot_id}")
+@app.get("/api/robots/{robot_id}", dependencies=VIEWER)
 async def robot(robot_id: str):
     snap = _fleet().snapshots.get(robot_id)
     if snap is None:
@@ -106,7 +136,7 @@ async def robot(robot_id: str):
     return snap.to_wire()
 
 
-@app.get("/api/robots/{robot_id}/telemetry")
+@app.get("/api/robots/{robot_id}/telemetry", dependencies=VIEWER)
 async def robot_history(robot_id: str, since: datetime | None = None, limit: int = Query(720, le=5000)):
     async with SessionLocal() as db:
         q = select(TelemetrySample).where(TelemetrySample.robot_id == robot_id)
@@ -119,7 +149,7 @@ async def robot_history(robot_id: str, since: datetime | None = None, limit: int
     ]
 
 
-@app.get("/api/events")
+@app.get("/api/events", dependencies=VIEWER)
 async def events(robot_id: str | None = None, severity: str | None = None, limit: int = Query(50, le=500)):
     async with SessionLocal() as db:
         q = select(Event)
@@ -135,16 +165,52 @@ async def events(robot_id: str | None = None, severity: str | None = None, limit
     ]
 
 
+WS_AUTH_TIMEOUT_S = 5
+
+
 @app.websocket("/ws/live")
 async def live(ws: WebSocket):
-    # Phase 1 has no login yet; phase 5 adds a JWT check here.
+    """Live updates for the dashboard. Browsers can't put an Authorization header on a WebSocket,
+    and a token in the URL would end up in proxy logs, so the first message must be
+    {"type": "auth", "token": "<access token>"}. The socket is closed with code 4401 when the
+    token is missing, wrong or expires (the browser refreshes it and reconnects) and with 4403
+    when the page comes from another site (cross-site WebSocket hijacking)."""
+    s = get_settings()
+    origin = ws.headers.get("origin")
+    allowed = {o.strip() for o in s.allowed_origins.split(",") if o.strip()}
+    if origin is not None and origin not in allowed:
+        await ws.close(code=4403, reason="origin not allowed")
+        return
     await ws.accept()
+    try:
+        first = await asyncio.wait_for(ws.receive_json(), timeout=WS_AUTH_TIMEOUT_S)
+        if not isinstance(first, dict) or first.get("type") != "auth" or not isinstance(first.get("token"), str):
+            raise ValueError("first message must be auth")
+        p = deps.principal_from_token(first["token"])
+    except (asyncio.TimeoutError, ValueError, HTTPException, WebSocketDisconnect):
+        await _close(ws, 4401, "log in first")
+        return
     await hub.add(ws)
     try:
-        await ws.send_json({"type": "snapshot", "robots": [s.to_wire() for s in _fleet().snapshots.values()]})
-        while True:
-            await ws.receive_text()  # browsers send nothing; this just waits for close
+        await ws.send_json({"type": "snapshot", "user": {"username": p.username, "role": p.role},
+                            "robots": [snap.to_wire() for snap in _fleet().snapshots.values()]})
+        left = (p.expires_at - datetime.now(p.expires_at.tzinfo)).total_seconds() if p.expires_at else 0
+        await asyncio.wait_for(_drain(ws), timeout=max(1.0, left))
+    except asyncio.TimeoutError:
+        await _close(ws, 4401, "token expired")
     except WebSocketDisconnect:
         pass
     finally:
         await hub.remove(ws)
+
+
+async def _drain(ws: WebSocket) -> None:
+    while True:
+        await ws.receive_text()  # browsers send nothing more; this just waits for close
+
+
+async def _close(ws: WebSocket, code: int, reason: str) -> None:
+    try:
+        await ws.close(code=code, reason=reason)
+    except RuntimeError:
+        pass  # already closed

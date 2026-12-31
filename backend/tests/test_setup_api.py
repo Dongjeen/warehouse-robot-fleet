@@ -6,6 +6,8 @@ import zlib
 
 import pytest
 
+from .conftest import bearer
+
 pytestmark = [
     pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL (PostgreSQL)"),
     pytest.mark.anyio,
@@ -41,7 +43,7 @@ async def client():
     main.fleet = Fleet(get_settings(), get_layout(), main.hub)
     await main.fleet.seed_and_load()  # imports the demo warehouse as published v1
     transport = httpx.ASGITransport(app=main.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=bearer("admin")) as c:
         yield c
 
 

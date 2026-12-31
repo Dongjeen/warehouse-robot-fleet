@@ -14,8 +14,12 @@ A command is handled once per cmd_id: a repeated command gets the same ack again
 Every robot also subscribes to its retained `config` topic and answers on `config/ack`
 with the config id it applied (layout version, speed limit, home charger).
 
+Every robot talks MQTT over TLS (port 8883) and trusts only the fleet's own CA
+(MQTT_CA_FILE); it checks the broker's certificate and host name before sending its password.
+
 Run it:
-    python sim.py                      the demo robots from the layout file (shared password)
+    python sim.py                      the demo robots from the layout file; each one's own
+                                       password is derived from MQTT_DEMO_ROBOT_SECRET
     SIM_ROBOT_ID=AMR-04 SIM_ROBOT_PASSWORD=... python sim.py
                                        one robot registered on the setup screen
 
@@ -35,6 +39,7 @@ import os
 import queue
 import random
 import signal
+import ssl
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -54,13 +59,15 @@ from fleet_schemas import (
     Telemetry,
     robot_topic,
 )
+from fleet_schemas.demo_credentials import demo_password
 from fleet_schemas.commands import TASK_AT_PICKUP, TASK_COMPLETED, TASK_FAILED, TASK_PICKED
 
 log = logging.getLogger("sim")
 
 BROKER_HOST = os.getenv("MQTT_HOST", "localhost")
-BROKER_PORT = int(os.getenv("MQTT_PORT", "1883"))
-ROBOT_PASSWORD = os.getenv("MQTT_ROBOT_PASSWORD", "")
+BROKER_PORT = int(os.getenv("MQTT_PORT", "8883"))
+CA_FILE = os.getenv("MQTT_CA_FILE", "")  # empty = plain MQTT (only against a broker without TLS)
+DEMO_SECRET = os.getenv("MQTT_DEMO_ROBOT_SECRET", "")
 SINGLE_ID = os.getenv("SIM_ROBOT_ID")
 SINGLE_PASSWORD = os.getenv("SIM_ROBOT_PASSWORD")
 SITE_ID = os.getenv("SITE_ID", "site01")
@@ -275,6 +282,11 @@ def make_client(robot: Robot) -> mqtt.Client:
         callback_api_version=CallbackAPIVersion.VERSION2,
         client_id=f"sim-{robot.robot_id}",
     )
+    if CA_FILE:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # checks the certificate and the host name
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_verify_locations(cafile=CA_FILE)  # our CA only, not the system's public CAs
+        client.tls_set_context(ctx)
     client.username_pw_set(robot.robot_id, robot.password)
     offline = StatusMessage(state="offline").model_dump_json()
     # If the connection drops without a clean disconnect, the broker publishes this.
@@ -351,15 +363,15 @@ def load_robots() -> list[Robot]:
         if not SINGLE_PASSWORD:
             raise SystemExit("SIM_ROBOT_PASSWORD is required with SIM_ROBOT_ID")
         return [Robot(robot_id=SINGLE_ID, max_speed=1.0, battery=90.0, password=SINGLE_PASSWORD)]
-    if not ROBOT_PASSWORD:
-        raise SystemExit("MQTT_ROBOT_PASSWORD is required for the demo robots")
+    if not DEMO_SECRET:
+        raise SystemExit("MQTT_DEMO_ROBOT_SECRET is required for the demo robots")
     with open(LAYOUT_FILE, encoding="utf-8") as f:
         layout = json.load(f)
     robots = []
     for r in layout["robots"]:
         x, y = r["start"]
         robots.append(Robot(robot_id=r["id"], max_speed=r["max_speed_mps"], battery=r["start_battery_pct"],
-                            password=ROBOT_PASSWORD, x=x, y=y, placed=True))
+                            password=demo_password(DEMO_SECRET, r["id"]), x=x, y=y, placed=True))
     return robots
 
 

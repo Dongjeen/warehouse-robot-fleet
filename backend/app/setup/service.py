@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fleet_schemas.topics import ROBOT_ID_RE
 
-from ..models import AuditLog, Layout, MapImage, RackSlot, Robot, WmsLocation, Zone
+from .. import audit as audit_log
+from ..models import Layout, MapImage, RackSlot, Robot, WmsLocation, Zone
 from . import images
 from .locations import parse_locations_csv, valid_code
 from .robot_config import RobotSpec, ZoneSpec, build_configs
@@ -25,7 +26,6 @@ from .validation import LayoutData, SlotData, ZoneData, validate
 ZONE_TYPES = ("rack", "pickup", "dropoff", "charger", "no_go")
 KEY_PREFIX = {"rack": "R", "pickup": "PK", "dropoff": "DO", "charger": "CHG", "no_go": "NG"}
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-ACTOR = "local-admin"  # phase 5 replaces this with the logged-in user from the JWT
 
 
 class SetupError(Exception):
@@ -41,7 +41,8 @@ def utcnow() -> datetime:
 
 
 async def audit(db: AsyncSession, action: str, target: str, detail: dict | None = None) -> None:
-    db.add(AuditLog(actor=ACTOR, action=action, target=target, detail=detail or {}))
+    """Hash-chained audit row; the actor is the logged-in admin (set by the login check)."""
+    await audit_log.record(db, audit_log.current_actor(), action, target, detail)
 
 
 # ====================================================================== layouts
@@ -594,6 +595,7 @@ async def set_robot_password(db: AsyncSession, robot_id: str, password_hash: str
     if robot is None:
         raise SetupError("robot not found", 404)
     robot.mqtt_password_hash = password_hash
+    robot.mqtt_password_is_demo = False
     robot.credentials_issued_at = utcnow()
     await audit(db, "robot.credentials", f"robot:{robot_id}", {"note": "password re-issued; old one stops working"})
     return robot
@@ -621,7 +623,8 @@ async def robots_for_setup(db: AsyncSession, configs: dict, online: dict[str, bo
             "id": r.id, "model": r.model, "max_speed_mps": r.max_speed_mps, "payload_kg": r.payload_kg,
             "battery_warn_pct": r.battery_warn_pct, "battery_return_pct": r.battery_return_pct,
             "home_charger_key": r.home_charger_key,
-            "credentials": "own password" if r.mqtt_password_hash else "demo password",
+            "credentials": ("demo password" if r.mqtt_password_is_demo else "own password") if r.mqtt_password_hash
+                           else "none yet",
             "credentials_issued_at": r.credentials_issued_at.isoformat() if r.credentials_issued_at else None,
             "online": online.get(r.id, False),
             "config": {"state": state, "expected_layout_version": expected.layout_version if expected else None,
@@ -632,6 +635,5 @@ async def robots_for_setup(db: AsyncSession, configs: dict, online: dict[str, bo
 
 
 async def audit_entries(db: AsyncSession, limit: int = 50) -> list[dict]:
-    rows = (await db.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit))).scalars().all()
-    return [{"id": a.id, "actor": a.actor, "action": a.action, "target": a.target, "detail": a.detail,
-             "created_at": a.created_at.isoformat()} for a in rows]
+    return await audit_log.entries(db, limit=limit)
+

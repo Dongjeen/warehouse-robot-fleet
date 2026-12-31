@@ -8,3 +8,4 @@ alembic==1.20.1
 pydantic==2.14.4
 pydantic-settings==2.16.4
 httpx==0.29.0  # WMS webhook
+pyjwt==2.15.1  # dashboard access tokens (HS256)

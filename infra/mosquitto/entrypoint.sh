@@ -1,20 +1,24 @@
 #!/bin/sh
-# Builds the Mosquitto password file from environment variables at start-up,
-# so no password (or hash) is ever committed to the repository.
+# Builds the Mosquitto password file at start-up, so no password (or hash) is ever committed.
 #
-# Robots registered on the setup screen get their own password. The backend writes
-# only their PBKDF2 hashes to /fleet-accounts/robots.passwd (a shared volume); this
-# script merges that file in and reloads the broker (SIGHUP) whenever it changes.
+#   backend   password from .env (MQTT_BACKEND_PASSWORD), hashed here
+#   robots    the backend writes only their PBKDF2 hashes to /fleet-accounts/robots.passwd
+#             (a shared volume): demo robots get one derived from MQTT_DEMO_ROBOT_SECRET,
+#             robots from the setup screen a random one. The broker never sees a robot's
+#             plain password.
+#
+# This script merges robots.passwd in and reloads the broker (SIGHUP) whenever it changes.
+# The TLS certificate and key come from the pki service (infra/pki/gen-certs.sh).
 set -eu
 : "${MQTT_BACKEND_PASSWORD:?missing}"
-: "${MQTT_ROBOT_PASSWORD:?missing}"
-ROBOT_IDS="${ROBOT_IDS:-AMR-01 AMR-02 AMR-03}"
 ACCOUNTS=/fleet-accounts/robots.passwd
 PASSWD=/mosquitto/config/passwd
 
-mkdir -p /mosquitto/config /mosquitto/data
+mkdir -p /mosquitto/config/certs /mosquitto/data
 cp /fleet/mosquitto.conf /fleet/acl /mosquitto/config/
+cp /pki/server.crt /pki/server.key /pki/ca.crt /mosquitto/config/certs/
 chown -R mosquitto:mosquitto /mosquitto/config /mosquitto/data
+chmod 0400 /mosquitto/config/certs/server.key
 
 build_passwd() {
   umask 077
@@ -22,11 +26,6 @@ build_passwd() {
   rm -f "$tmp"
   touch "$tmp"
   mosquitto_passwd -b "$tmp" backend "$MQTT_BACKEND_PASSWORD" 2>/dev/null
-  for id in $ROBOT_IDS; do
-    # a demo robot that was given its own password on the setup screen uses that one
-    if [ -f "$ACCOUNTS" ] && grep -q "^$id:" "$ACCOUNTS"; then continue; fi
-    mosquitto_passwd -b "$tmp" "$id" "$MQTT_ROBOT_PASSWORD" 2>/dev/null
-  done
   if [ -f "$ACCOUNTS" ]; then
     # only well-formed robot lines; the backend account can never be overridden from here
     grep -E '^[A-Za-z0-9_-]{1,32}:\$7\$[0-9]+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$' "$ACCOUNTS" \

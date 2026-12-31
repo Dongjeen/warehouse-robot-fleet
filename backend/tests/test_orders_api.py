@@ -12,7 +12,9 @@ pytestmark = [
     pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL (PostgreSQL)"),
     pytest.mark.anyio,
 ]
-KEY = {"X-API-Key": "test-wms-key"}
+from fleet_schemas import signing
+
+from .conftest import WEBHOOK_SECRET, WMS, WmsAuth, bearer
 
 
 @pytest.fixture
@@ -68,7 +70,7 @@ async def env():
     for rid, cfg_ in main.fleet.configs.items():
         _place(main.fleet, rid, cfg_.robot.home_pose.x, cfg_.robot.home_pose.y, battery=90)
     transport = httpx.ASGITransport(app=main.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=bearer("operator")) as c:
         yield c, main.fleet, main.dispatcher, sent, clock
 
 
@@ -97,24 +99,24 @@ async def test_wms_intake_is_authenticated_and_idempotent(env):
     c, *_ = env
     body = {"wms_order_id": "WMS-1001", "location_code": "B-03-02", "priority": 7}
     assert (await c.post("/api/wms/orders", json=body)).status_code == 401
-    assert (await c.post("/api/wms/orders", json=body, headers={"X-API-Key": "wrong"})).status_code == 401
+    assert (await c.post("/api/wms/orders", json=body, auth=WmsAuth(secret="a-wrong-secret-xyz"))).status_code == 401
 
-    first = await c.post("/api/wms/orders", json=body, headers=KEY)
+    first = await c.post("/api/wms/orders", json=body, auth=WMS)
     assert first.status_code == 201
     order = first.json()
     assert order["status"] == "received" and order["rack"] == "R-B" and order["bay"] == 3 and order["level"] == 2
     assert order["dropoff"] in ("PACK-1", "PACK-2")
 
-    again = await c.post("/api/wms/orders", json=body, headers=KEY)
+    again = await c.post("/api/wms/orders", json=body, auth=WMS)
     assert again.status_code == 200 and again.headers["Idempotent-Replayed"] == "true"
     assert again.json()["id"] == order["id"]
 
-    changed = await c.post("/api/wms/orders", json={**body, "location_code": "C-01-01"}, headers=KEY)
+    changed = await c.post("/api/wms/orders", json={**body, "location_code": "C-01-01"}, auth=WMS)
     assert changed.status_code == 409
-    unknown = await c.post("/api/wms/orders", json={"wms_order_id": "WMS-1002", "location_code": "Z-99-99"}, headers=KEY)
+    unknown = await c.post("/api/wms/orders", json={"wms_order_id": "WMS-1002", "location_code": "Z-99-99"}, auth=WMS)
     assert unknown.status_code == 422
     assert len((await c.get("/api/orders")).json()) == 1
-    status = (await c.get("/api/wms/orders/WMS-1001", headers=KEY)).json()
+    status = (await c.get("/api/wms/orders/WMS-1001", auth=WMS)).json()
     assert status["status"] == "received"
 
 
@@ -126,7 +128,7 @@ async def test_order_goes_to_the_nearest_robot_and_completes(env):
 
     c, fleet, d, sent, clock = env
     _place(fleet, "AMR-02", 20.0, 11.2, battery=80)  # in the aisle right next to the pickup point
-    order = (await c.post("/api/wms/orders", headers=KEY,
+    order = (await c.post("/api/wms/orders", auth=WMS,
                           json={"wms_order_id": "WMS-2001", "location_code": "B-06-01"})).json()
     await d.tick()
     assert [(rid, cmd.type) for rid, cmd in sent] == [("AMR-02", "assign_task")]
@@ -153,7 +155,8 @@ async def test_order_goes_to_the_nearest_robot_and_completes(env):
         if not got and request.headers["X-Fleet-Event-Id"] == "1" and not getattr(wms, "failed", False):
             wms.failed = True
             return httpx.Response(503)
-        assert request.headers["X-API-Key"] == "test-wms-key"
+        # signed with the webhook secret: the WMS can check it came from the fleet backend
+        signing.verify({"fleet": WEBHOOK_SECRET}, request.headers, "POST", request.url.raw_path.decode(), request.content)
         got.append(json.loads(request.content))
         return httpx.Response(200)
 
@@ -172,7 +175,7 @@ async def test_order_goes_to_the_nearest_robot_and_completes(env):
 async def test_silent_robot_gets_the_command_again_then_the_order_moves_on(env):
     c, fleet, d, sent, clock = env
     _place(fleet, "AMR-01", 20.0, 11.2)  # nearest, but it will never answer
-    order = (await c.post("/api/wms/orders", headers=KEY,
+    order = (await c.post("/api/wms/orders", auth=WMS,
                           json={"wms_order_id": "WMS-3001", "location_code": "B-06-01"})).json()
     await d.tick()
     first = sent[-1]
@@ -201,7 +204,7 @@ async def test_one_robot_gets_one_order_at_a_time(env):
     for rid in ("AMR-02", "AMR-03"):
         _place(fleet, rid, 2.0, 4.0, online=False)
     for n in (1, 2):
-        await c.post("/api/wms/orders", headers=KEY, json={"wms_order_id": f"WMS-40{n}", "location_code": "A-02-01"})
+        await c.post("/api/wms/orders", auth=WMS, json={"wms_order_id": f"WMS-40{n}", "location_code": "A-02-01"})
     await d.tick()
     await d.tick()
     assert [rid for rid, _ in sent] == ["AMR-01"]
@@ -214,7 +217,7 @@ async def test_one_robot_gets_one_order_at_a_time(env):
 
 async def test_failures_requeue_before_pickup_and_fail_after(env):
     c, fleet, d, sent, clock = env
-    order = (await c.post("/api/wms/orders", headers=KEY,
+    order = (await c.post("/api/wms/orders", auth=WMS,
                           json={"wms_order_id": "WMS-5001", "location_code": "C-02-01", "priority": 9})).json()
     await d.tick()
     rid, cmd = sent[-1]

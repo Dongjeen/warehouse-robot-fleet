@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import ssl
 from datetime import datetime, timezone
 
 import aiomqtt
@@ -31,7 +32,7 @@ from .layout import Layout
 from .live import LiveHub
 from .models import Event, Robot, RobotState, TelemetrySample
 from .setup import service as setup_service
-from .setup.bootstrap import bootstrap
+from .setup.bootstrap import bootstrap, ensure_demo_passwords
 from .setup.mqtt_accounts import write_password_file
 from .state import RobotSnapshot, Verdict, apply, find_silent, judge
 
@@ -42,6 +43,17 @@ LOW_BATTERY_PCT = 30.0
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def tls_context(ca_file: str) -> ssl.SSLContext | None:
+    """TLS 1.2+ that trusts only our own CA and checks the broker's host name (mqtt).
+    The system's public CAs are not trusted: nobody but our CA can sign a broker certificate."""
+    if not ca_file:
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verify_mode=CERT_REQUIRED, check_hostname=True
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_verify_locations(cafile=ca_file)
+    return ctx
 
 
 class Fleet:
@@ -72,6 +84,9 @@ class Fleet:
         """Bootstrap an empty database, then load the registry and last known robot states."""
         async with SessionLocal() as db:
             await bootstrap(db, self.seed_layout)
+            demo_ids = [r["id"] for r in self.seed_layout.raw["robots"]]
+            if changed := await ensure_demo_passwords(db, self.settings.mqtt_demo_robot_secret, demo_ids):
+                log.info("demo robots got their own broker passwords: %s", ", ".join(changed))
             rows = (await db.execute(select(RobotState))).scalars().all()
         for row in rows:
             self.snapshots[row.robot_id] = RobotSnapshot(
@@ -145,6 +160,7 @@ class Fleet:
             password=s.mqtt_backend_password,
             identifier="fleet-backend",
             keepalive=15,
+            tls_context=tls_context(s.mqtt_ca_file),
         )
         base = f"wh/{s.site_id}/robots/+"
         while True:

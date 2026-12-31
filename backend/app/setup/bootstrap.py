@@ -41,3 +41,27 @@ async def bootstrap(db: AsyncSession, seed: SeedLayout) -> None:
     await db.flush()
     await service.publish(db, draft.id)
     await db.commit()
+
+
+async def ensure_demo_passwords(db: AsyncSession, secret: str, robot_ids: list[str]) -> list[str]:
+    """Give each demo robot its own broker password, derived from MQTT_DEMO_ROBOT_SECRET.
+    Runs on every start: a changed secret takes effect after a restart. A robot whose password
+    was re-issued on the setup screen keeps that one."""
+    from .mqtt_accounts import demo_password, hash_password, verify_password
+
+    changed = []
+    if not secret:
+        log.warning("MQTT_DEMO_ROBOT_SECRET is empty: the demo robots can't log in to the broker")
+        return changed
+    for rid in robot_ids:
+        robot = await db.get(Robot, rid)
+        if robot is None or (robot.mqtt_password_hash and not robot.mqtt_password_is_demo):
+            continue
+        pw = demo_password(secret, rid)
+        if robot.mqtt_password_hash and verify_password(pw, robot.mqtt_password_hash):
+            continue
+        robot.mqtt_password_hash = hash_password(pw)
+        robot.mqtt_password_is_demo = True
+        changed.append(rid)
+    await db.commit()
+    return changed

@@ -34,9 +34,11 @@ class Robot(Base):
     battery_warn_pct: Mapped[float] = mapped_column(Float, server_default="30")
     battery_return_pct: Mapped[float] = mapped_column(Float, server_default="20")
     home_charger_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    # PBKDF2 hash in Mosquitto's own format. NULL = demo robot that uses the shared
-    # bootstrap password from .env. The plain password is shown once and never stored.
+    # PBKDF2 hash in Mosquitto's own format. The plain password is shown once and never stored.
+    # Demo robots get a password derived from MQTT_DEMO_ROBOT_SECRET (mqtt_password_is_demo),
+    # different for each robot, until someone re-issues it on the setup screen.
     mqtt_password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    mqtt_password_is_demo: Mapped[bool] = mapped_column(server_default="false")
     credentials_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     applied_config_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     applied_layout_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -189,7 +191,10 @@ class WmsLocation(Base):
 
 
 class AuditLog(Base):
-    """Who published a layout, registered a robot or re-issued credentials, and when."""
+    """Who did what and when: logins, layout publishes, robot credentials, orders, refused
+    WMS signatures. Append-only (a database trigger refuses UPDATE and DELETE) and hash-chained:
+    each row stores the SHA-256 of its own content plus the previous row's hash, so editing or
+    removing a row in the middle breaks every hash after it (see app/audit.py)."""
 
     __tablename__ = "audit_log"
 
@@ -199,6 +204,56 @@ class AuditLog(Base):
     target: Mapped[str] = mapped_column(String(128))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    prev_hash: Mapped[str] = mapped_column(String(64), server_default="")
+    row_hash: Mapped[str] = mapped_column(String(64), server_default="")
+
+
+# --------------------------------------------------------------------------
+# Login (phase 5): dashboard users and their refresh sessions; seen WMS nonces.
+# --------------------------------------------------------------------------
+
+ROLES = ("viewer", "operator", "admin")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(32), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16))
+    disabled: Mapped[bool] = mapped_column(server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RefreshSession(Base):
+    """One row per refresh token ever issued. The browser holds the random token in an HttpOnly
+    cookie; the database keeps only its SHA-256. Every refresh revokes the old row and makes a new
+    one in the same `family`. If a revoked token is used again, someone copied it: the whole
+    family (that login) is revoked and the user has to log in again."""
+
+    __tablename__ = "refresh_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    family: Mapped[str] = mapped_column(String(32), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class SeenNonce(Base):
+    """Nonces of signed WMS requests from the last few minutes. A second request with the same
+    nonce is a replay. Rows older than the signature window are deleted."""
+
+    __tablename__ = "seen_nonces"
+
+    key_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 # --------------------------------------------------------------------------

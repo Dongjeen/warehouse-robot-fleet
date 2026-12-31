@@ -16,10 +16,12 @@ status changes to the WMS webhook.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
@@ -28,6 +30,9 @@ from sqlalchemy.exc import IntegrityError
 from fleet_schemas import Command, CommandAck, RobotEvent, Stop
 from fleet_schemas.commands import TASK_AT_PICKUP, TASK_COMPLETED, TASK_FAILED, TASK_PICKED
 
+from fleet_schemas import signing
+
+from .. import audit
 from ..config import Settings
 from ..db import SessionLocal
 from ..models import ACTIVE_TASK_STATUSES, Event, Order, Robot, Task, WebhookOutbox
@@ -35,6 +40,7 @@ from . import service, states
 from .planner import Candidate, Job, Option, choose
 from .site import Site, load_site
 
+WEBHOOK_KEY_ID = "fleet"
 log = logging.getLogger("orders")
 
 Publish = Callable[[str, Command], Awaitable[None]]
@@ -100,6 +106,9 @@ class Dispatcher:
         site = await self.site()
         async with SessionLocal() as db:
             order, created = await service.receive(db, site, data, source)
+            if created and source == "ui":  # an order typed in by a person; WMS orders have their own timeline
+                await audit.record(db, audit.current_actor(), "order.create", f"order:{order.id}",
+                                   {"location_code": order.location_code, "priority": order.priority})
             await db.commit()
             wire = service.order_wire(order)
         if created:
@@ -411,7 +420,10 @@ class Dispatcher:
                 task.finished_at = self.clock()
                 task.fail_reason = reason
                 self._active_by_robot.pop(task.robot_id, None)
-            service.set_status(db, order, states.CANCELLED, now=self.clock(), detail={"reason": reason})
+            service.set_status(db, order, states.CANCELLED, now=self.clock(),
+                               detail={"reason": reason, "by": audit.current_actor()})
+            await audit.record(db, audit.current_actor(), "order.cancel", f"order:{order.id}",
+                               {"wms_order_id": order.wms_order_id, "reason": reason})
             await db.commit()
             wire = service.order_wire(order)
         if task is not None:
@@ -435,9 +447,17 @@ class Dispatcher:
             route_home=home))
 
     # ------------------------------------------------------------------ webhook
+    @property
+    def _webhook_path(self) -> str:
+        u = urlsplit(self.s.wms_webhook_url)
+        return u.path + (f"?{u.query}" if u.query else "")
+
     async def run_webhooks(self) -> None:
         if not self.s.wms_webhook_url:
             log.info("WMS_WEBHOOK_URL is empty: order updates are not sent anywhere")
+            return
+        if len(self.s.wms_webhook_secret) < 16:
+            log.error("WMS_WEBHOOK_SECRET is missing or shorter than 16 characters: webhooks are not sent")
             return
         async with httpx.AsyncClient(timeout=5) as http:
             while True:
@@ -467,8 +487,13 @@ class Dispatcher:
                     held.add(row.order_id)
                     continue
                 try:
-                    r = await http.post(self.s.wms_webhook_url, json={"event_id": row.id, **row.payload},
-                                        headers={"X-API-Key": self.s.wms_api_key, "X-Fleet-Event-Id": str(row.id)})
+                    # Signed like the WMS's own requests (key id "fleet", its own secret), so the WMS
+                    # can tell a real status update from someone posting to its webhook URL.
+                    body = json.dumps({"event_id": row.id, **row.payload}, separators=(",", ":")).encode()
+                    headers = {"Content-Type": "application/json", "X-Fleet-Event-Id": str(row.id),
+                               **signing.sign(WEBHOOK_KEY_ID, self.s.wms_webhook_secret, "POST",
+                                              self._webhook_path, body)}
+                    r = await http.post(self.s.wms_webhook_url, content=body, headers=headers)
                     ok = 200 <= r.status_code < 300
                     error = None if ok else f"HTTP {r.status_code}"
                 except httpx.HTTPError as exc:
