@@ -13,7 +13,17 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from fleet_schemas import ConfigAck, RobotConfig, RobotEvent, StatusMessage, Telemetry, parse_topic, robot_topic
+from fleet_schemas import (
+    Command,
+    CommandAck,
+    ConfigAck,
+    RobotConfig,
+    RobotEvent,
+    StatusMessage,
+    Telemetry,
+    parse_topic,
+    robot_topic,
+)
 
 from .config import Settings
 from .db import SessionLocal
@@ -51,6 +61,7 @@ class Fleet:
         self._last_push: dict[str, datetime] = {}
         self._low_battery_warned: set[str] = set()
         self._rejected_counts: dict[tuple[str | None, str], int] = {}
+        self.dispatcher = None  # orders.engine.Dispatcher, set in main.py
 
     def contains(self, x: float, y: float) -> bool:
         w, h = self.map_size
@@ -96,6 +107,15 @@ class Fleet:
             del self.snapshots[rid]  # robot was deleted from the registry
             await self.hub.broadcast({"type": "robot_removed", "robot_id": rid})
         await self.publish_configs()
+        if self.dispatcher is not None:
+            self.dispatcher.wake()
+
+    async def publish_cmd(self, robot_id: str, cmd: Command) -> None:
+        """Command to one robot (QoS 1, not retained: a command is only valid for a short time)."""
+        client = self._client
+        if client is None:
+            raise aiomqtt.MqttError("not connected to the broker")
+        await client.publish(robot_topic(self.settings.site_id, robot_id, "cmd"), cmd.model_dump_json(), qos=1)
 
     async def publish_configs(self, force: bool = False) -> None:
         """Retained config per robot. Only changed configs are sent unless `force`
@@ -134,6 +154,7 @@ class Fleet:
                     await client.subscribe(f"{base}/status", qos=1)
                     await client.subscribe(f"{base}/events", qos=1)
                     await client.subscribe(f"{base}/config/ack", qos=1)
+                    await client.subscribe(f"{base}/cmd/ack", qos=1)
                     self.mqtt_connected = True
                     self._client = client
                     log.info("MQTT connected to %s:%s", s.mqtt_host, s.mqtt_port)
@@ -169,6 +190,8 @@ class Fleet:
                 await self.on_robot_event(info.robot_id, RobotEvent.model_validate(data))
             elif info.kind == "config/ack":
                 await self.on_config_ack(info.robot_id, ConfigAck.model_validate(data))
+            elif info.kind == "cmd/ack":
+                await self.on_cmd_ack(info.robot_id, CommandAck.model_validate(data))
         except ValidationError as exc:
             errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()[:5]]
             await self._reject(info.robot_id, "invalid_message", {"kind": info.kind, "errors": errors})
@@ -207,6 +230,10 @@ class Fleet:
             await self.hub.broadcast({"type": "alert", "robot_id": robot_id, "alert": "low_battery",
                                       "severity": "warning", "battery_pct": snap.battery_pct})
         await self._push(snap, force=status_changed)
+        if self.dispatcher is not None:
+            if status_changed:
+                self.dispatcher.wake()  # a robot became free (or busy): look at the waiting orders
+            await self.dispatcher.check_reported_task(robot_id, msg.task_id)
 
     async def on_status(self, robot_id: str, msg: StatusMessage) -> None:
         if robot_id not in self.robot_ids:
@@ -223,6 +250,15 @@ class Fleet:
         async with SessionLocal() as db:
             db.add(Event(robot_id=robot_id, type=msg.type, severity=msg.severity, payload=msg.detail))
             await db.commit()
+        if self.dispatcher is not None:
+            await self.dispatcher.on_task_event(robot_id, msg)
+
+    async def on_cmd_ack(self, robot_id: str, msg: CommandAck) -> None:
+        if robot_id not in self.robot_ids:
+            await self._reject(robot_id, "unknown_robot", {"kind": "cmd/ack"})
+            return
+        if self.dispatcher is not None:
+            await self.dispatcher.on_cmd_ack(robot_id, msg)
 
     async def on_config_ack(self, robot_id: str, msg: ConfigAck) -> None:
         if robot_id not in self.robot_ids:
@@ -270,6 +306,8 @@ class Fleet:
         await self.hub.broadcast({"type": "alert", "robot_id": robot_id, "alert": "offline",
                                   "severity": "warning", "reason": reason})
         await self._push(snap, force=True)
+        if self.dispatcher is not None:
+            await self.dispatcher.robot_offline(robot_id)
 
     # ---------------------------------------------------------------- helpers
     def _battery_alert(self, snap: RobotSnapshot) -> bool:

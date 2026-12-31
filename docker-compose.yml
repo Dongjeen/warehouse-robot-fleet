@@ -43,6 +43,8 @@ services:
       MQTT_USERNAME: backend
       MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD}
       SITE_ID: ${SITE_ID:-site01}
+      WMS_API_KEY: ${WMS_API_KEY:?add WMS_API_KEY to .env (see .env.example)}
+      WMS_WEBHOOK_URL: http://wms:8090/webhook
     volumes:
       - mqtt-accounts:/var/lib/fleet/mqtt
     depends_on:
@@ -65,9 +67,29 @@ services:
       MQTT_ROBOT_PASSWORD: ${MQTT_ROBOT_PASSWORD}
       SITE_ID: ${SITE_ID:-site01}
       SIM_DRAIN_MULTIPLIER: ${SIM_DRAIN_MULTIPLIER:-1.0}
+      SIM_TIME_SCALE: ${SIM_TIME_SCALE:-1.0}
+      SIM_DEAF_ROBOTS: ${SIM_DEAF_ROBOTS:-}
+      SIM_FAIL_PCT: ${SIM_FAIL_PCT:-0}
     depends_on:
       mqtt: { condition: service_healthy }
       backend: { condition: service_healthy }
+
+  wms:  # fake WMS: sends orders, receives the status webhooks
+    build:
+      context: .
+      dockerfile: wms/Dockerfile
+    environment:
+      FLEET_API: http://backend:8000
+      WMS_API_KEY: ${WMS_API_KEY}
+      WMS_AUTO_ORDERS_EVERY_S: ${WMS_AUTO_ORDERS_EVERY_S:-20}
+    depends_on:
+      backend: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:8090:8090"   # fake WMS page at http://localhost:8090
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+      interval: 5s
+      retries: 20
 
   frontend:
     build:

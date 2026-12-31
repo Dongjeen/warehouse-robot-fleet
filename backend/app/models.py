@@ -199,3 +199,110 @@ class AuditLog(Base):
     target: Mapped[str] = mapped_column(String(128))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --------------------------------------------------------------------------
+# Orders (phase 4): WMS orders, the tasks robots get for them, and the webhook outbox.
+# --------------------------------------------------------------------------
+
+ACTIVE_TASK_STATUSES = ("sent", "accepted", "picking", "delivering")
+_ACTIVE_TASK_SQL = "status IN ('sent', 'accepted', 'picking', 'delivering')"
+
+
+class Order(Base):
+    """An order from the WMS: bring the item in one location to a drop-off point.
+    `wms_order_id` is unique, so the same order sent twice is stored once."""
+
+    __tablename__ = "orders"
+    __table_args__ = (Index("ix_orders_status_priority", "status", "priority", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    wms_order_id: Mapped[str] = mapped_column(String(64), unique=True)
+    request_hash: Mapped[str] = mapped_column(String(64))  # same id + different body -> 409
+    source: Mapped[str] = mapped_column(String(16), server_default="wms")  # wms | ui
+    location_code: Mapped[str] = mapped_column(String(32))
+    priority: Mapped[int] = mapped_column(Integer, server_default="5")  # 1 (low) .. 9 (urgent)
+    status: Mapped[str] = mapped_column(String(16))  # see app/orders/states.py
+    # resolved from the published layout when the order arrives (and again before each assignment)
+    layout_version: Mapped[int] = mapped_column(Integer)
+    rack_key: Mapped[str] = mapped_column(String(32))
+    bay: Mapped[int] = mapped_column(Integer)
+    level: Mapped[int] = mapped_column(Integer)
+    pickup_x: Mapped[float] = mapped_column(Float)
+    pickup_y: Mapped[float] = mapped_column(Float)
+    dropoff_key: Mapped[str] = mapped_column(String(32))
+    dropoff_x: Mapped[float] = mapped_column(Float)
+    dropoff_y: Mapped[float] = mapped_column(Float)
+    dropoff_requested: Mapped[bool] = mapped_column(server_default="false")  # WMS chose the drop-off
+    robot_id: Mapped[str | None] = mapped_column(String(32), nullable=True)  # robot of the latest task
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")  # tasks that failed or timed out
+    fail_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Task(Base):
+    """One job given to one robot for an order. A re-assigned order has several tasks.
+    The partial unique indexes make it impossible, even with concurrent writers, for a robot
+    to hold two active tasks or for an order to be with two robots at once."""
+
+    __tablename__ = "tasks"
+    __table_args__ = (
+        Index("uq_tasks_active_robot", "robot_id", unique=True, postgresql_where=text(_ACTIVE_TASK_SQL)),
+        Index("uq_tasks_active_order", "order_id", unique=True, postgresql_where=text(_ACTIVE_TASK_SQL)),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(16), server_default="pick")
+    # sent -> accepted -> picking -> delivering -> done, or failed / timed_out / cancelled
+    status: Mapped[str] = mapped_column(String(16))
+    cmd_id: Mapped[str] = mapped_column(String(40), unique=True)
+    layout_version: Mapped[int] = mapped_column(Integer)
+    cost_m: Mapped[float] = mapped_column(Float)  # path length robot -> pickup -> drop-off
+    route: Mapped[dict] = mapped_column(JSON)  # {"to_pickup": [[x, y], ...], "to_dropoff": [...], "home": [...]}
+    sends: Mapped[int] = mapped_column(Integer, server_default="1")
+    last_sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fail_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    @property
+    def wire_id(self) -> str:
+        return f"T-{self.id}"
+
+
+class OrderEvent(Base):
+    """Timeline of one order: every status change, with the robot and the reason."""
+
+    __tablename__ = "order_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(16))
+    robot_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WebhookOutbox(Base):
+    """Status changes waiting to be sent to the WMS. Written in the same transaction as the
+    change itself (transactional outbox), so a crash can't lose or invent a notification."""
+
+    __tablename__ = "webhook_outbox"
+    __table_args__ = (Index("ix_outbox_pending", "next_attempt_at", postgresql_where=text("delivered_at IS NULL")),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    payload: Mapped[dict] = mapped_column(JSON)
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

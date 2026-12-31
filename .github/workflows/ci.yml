@@ -48,6 +48,9 @@ jobs:
 
   compose:
     runs-on: ubuntu-latest
+    env:
+      SIM_TIME_SCALE: "5"           # robots drive 5x faster so the order test takes about a minute
+      WMS_AUTO_ORDERS_EVERY_S: "0"  # the order test sends its own orders
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
@@ -62,5 +65,7 @@ jobs:
           docker compose logs; exit 1
       - name: setup flow (publish v2, robots confirm, per-robot login)
         run: ./scripts/smoke-setup.sh || (docker compose logs backend mqtt; exit 1)
+      - name: orders end to end (WMS -> assignment -> robots -> webhook)
+        run: ./scripts/smoke-orders.sh || (docker compose logs backend simulator wms; exit 1)
       - if: always()
         run: docker compose down -v

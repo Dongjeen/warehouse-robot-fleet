@@ -49,6 +49,57 @@ export interface FleetEvent {
   created_at: string;
 }
 
+export type OrderStatus =
+  | "received"
+  | "assigned"
+  | "picking"
+  | "delivering"
+  | "completed"
+  | "requeued"
+  | "failed"
+  | "cancelled";
+
+export type XY = [number, number];
+
+export interface Order {
+  id: number;
+  wms_order_id: string;
+  source: "wms" | "ui";
+  location_code: string;
+  priority: number;
+  status: OrderStatus;
+  robot_id: string | null;
+  attempts: number;
+  dropoff: string;
+  pickup_xy: XY;
+  dropoff_xy: XY;
+  rack: string;
+  bay: number;
+  level: number;
+  fail_reason: string | null;
+  created_at: string;
+  assigned_at: string | null;
+  completed_at: string | null;
+  duration_s: number | null;
+  task?: { id: string; status: string; cost_m: number; route: { to_pickup: XY[]; to_dropoff: XY[]; home: XY[] | null } };
+}
+
+export interface OrderDetail extends Order {
+  tasks: { id: string; robot_id: string; status: string; cost_m: number; sends: number; assigned_at: string;
+    acked_at: string | null; finished_at: string | null; fail_reason: string | null }[];
+  timeline: { at: string; from: OrderStatus | null; to: OrderStatus; robot_id: string | null; detail: Record<string, unknown> }[];
+  waiting_for: Record<string, string> | null;
+}
+
+export interface OrderStats {
+  open: number;
+  waiting: number;
+  in_progress: number;
+  completed_24h: number;
+  avg_completion_s: number | null;
+  by_status: Record<OrderStatus, number>;
+}
+
 export type LiveMessage =
   | { type: "snapshot"; robots: RobotState[] }
   | { type: "robot_state"; robot: RobotState }
@@ -56,6 +107,7 @@ export type LiveMessage =
   | { type: "layout_published"; version: number }
   | { type: "config_ack"; robot_id: string; layout_version: number; ok: boolean; current: boolean }
   | { type: "robots_changed" }
-  | { type: "robot_removed"; robot_id: string };
+  | { type: "robot_removed"; robot_id: string }
+  | { type: "order_update"; order: Order };
 
 export type LinkState = "connecting" | "live" | "reconnecting";

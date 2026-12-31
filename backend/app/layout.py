@@ -30,9 +30,9 @@ class Layout:
         return 0 <= x <= self.width_m and 0 <= y <= self.height_m
 
     def public(self) -> dict[str, Any]:
-        """Layout for the browser: map geometry and robot list, without sim routes."""
+        """Layout for the browser: map geometry and robot list, without simulator details."""
         data = {k: v for k, v in self.raw.items() if k != "robots"}
-        data["robots"] = [{k: v for k, v in r.items() if k != "route"} for r in self.raw["robots"]]
+        data["robots"] = [{k: v for k, v in r.items() if k not in ("route", "start")} for r in self.raw["robots"]]
         return data
 
 

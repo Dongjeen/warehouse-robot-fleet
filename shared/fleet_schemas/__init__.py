@@ -5,6 +5,7 @@ Coordinates are in meters. Origin is the top-left corner of the map, x grows to 
 right and y grows downward (same as SVG), heading 0 = +x, 90 = +y.
 """
 
+from .commands import TASK_EVENTS, Command, CommandAck, Stop
 from .config import ConfigAck, MapInfo, Pose, RobotConfig, RobotSettings, ZoneWire
 from .messages import (
     ROBOT_STATUSES,
@@ -16,6 +17,10 @@ from .messages import (
 from .topics import TopicInfo, parse_topic, robot_topic
 
 __all__ = [
+    "TASK_EVENTS",
+    "Command",
+    "CommandAck",
+    "Stop",
     "ConfigAck",
     "MapInfo",
     "Pose",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { LinkState, LiveMessage, RobotState } from "./types";
+import type { LinkState, LiveMessage, Order, RobotState } from "./types";
 
 /** Keeps a live map of robot states from the backend WebSocket, reconnecting on drops. */
 export function useLiveFleet() {
@@ -9,6 +9,9 @@ export function useLiveFleet() {
   // bumps whenever a layout is published or a robot answers a config: setup screens refetch
   const [setupTick, setSetupTick] = useState(0);
   const [layoutVersion, setLayoutVersion] = useState<number | null>(null);
+  // latest version of every order the WebSocket told us about (screens merge it into their lists)
+  const [orderUpdates, setOrderUpdates] = useState<Record<number, Order>>({});
+  const [orderTick, setOrderTick] = useState(0);
   const retry = useRef(0);
 
   useEffect(() => {
@@ -36,6 +39,9 @@ export function useLiveFleet() {
           setSetupTick((t) => t + 1);
         } else if (msg.type === "config_ack" || msg.type === "robots_changed") {
           setSetupTick((t) => t + 1);
+        } else if (msg.type === "order_update") {
+          setOrderUpdates((prev) => ({ ...prev, [msg.order.id]: msg.order }));
+          setOrderTick((t) => t + 1);
         } else if (msg.type === "robot_removed") {
           setRobots((prev) => {
             const next = { ...prev };
@@ -61,5 +67,5 @@ export function useLiveFleet() {
     };
   }, []);
 
-  return { robots, link, alertTick, setupTick, layoutVersion };
+  return { robots, link, alertTick, setupTick, layoutVersion, orderUpdates, orderTick };
 }

@@ -12,6 +12,8 @@ from .fleet import Fleet
 from .layout import get_layout
 from .live import LiveHub
 from .models import Event, MapImage, TelemetrySample
+from .orders import api as orders_api
+from .orders.engine import Dispatcher
 from .setup import api as setup_api
 from .setup import service as setup_service
 
@@ -19,28 +21,41 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 hub = LiveHub()
 fleet: Fleet | None = None
+dispatcher: Dispatcher | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global fleet
-    fleet = Fleet(get_settings(), get_layout(), hub)
+    global fleet, dispatcher
+    settings = get_settings()
+    fleet = Fleet(settings, get_layout(), hub)
+    dispatcher = Dispatcher(settings, fleet, hub, publish=fleet.publish_cmd)
+    fleet.dispatcher = dispatcher
     await fleet.seed_and_load()
-    tasks = [asyncio.create_task(fleet.run_mqtt()), asyncio.create_task(fleet.run_watchdog())]
+    tasks = [asyncio.create_task(fleet.run_mqtt()), asyncio.create_task(fleet.run_watchdog()),
+             asyncio.create_task(dispatcher.run()), asyncio.create_task(dispatcher.run_webhooks())]
     yield
     for t in tasks:
         t.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-app = FastAPI(title="Warehouse Robot Fleet", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Warehouse Robot Fleet", version="0.3.0", lifespan=lifespan)
 app.include_router(setup_api.router)
+app.include_router(orders_api.wms)
+app.include_router(orders_api.orders)
 setup_api.bind(lambda: _fleet(), hub)
+orders_api.bind(lambda: _dispatcher())
 
 
 def _fleet() -> Fleet:
     assert fleet is not None
     return fleet
+
+
+def _dispatcher() -> Dispatcher:
+    assert dispatcher is not None
+    return dispatcher
 
 
 @app.get("/api/health")

@@ -24,6 +24,20 @@ class Settings(BaseSettings):
     # Push at most one position per robot per this interval to browsers.
     ws_min_interval_s: float = 0.9
 
+    # ---- orders (phase 4)
+    # Key the WMS sends in the X-API-Key header (phase 5 adds an HMAC signature).
+    wms_api_key: str = ""
+    # Where order status changes are POSTed. Empty = no webhook.
+    wms_webhook_url: str = ""
+    assign_every_s: float = 1.0
+    ack_timeout_s: float = 3.0  # no cmd/ack within this -> send the same command again
+    cmd_resends: int = 2  # ... at most this many times, then give the order to another robot
+    max_attempts: int = 3  # failed or timed-out tasks before the order is marked failed
+    task_timeout_s: float = 600.0  # a task that takes longer than this is failed
+    cmd_ttl_s: float = 60.0  # robots refuse a command older than this (expires_at)
+    robot_cooldown_s: float = 60.0  # no new work for a robot that never answered a command
+    battery_pct_per_m: float = 0.1  # battery used per meter driven (simulator: ~0.12 %/s at 1.2 m/s)
+
 
 @lru_cache
 def get_settings() -> Settings:

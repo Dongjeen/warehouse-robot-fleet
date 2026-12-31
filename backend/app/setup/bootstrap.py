@@ -1,7 +1,7 @@
 """First start: turn shared/layout/warehouse.json into published layout v1 and register
 the three demo robots, so `docker compose up` shows a working warehouse right away.
 After that the database is the source of truth and the JSON file is only used by the
-simulator for the demo robots' routes."""
+simulator for the demo robots' start positions."""
 
 from __future__ import annotations
 
