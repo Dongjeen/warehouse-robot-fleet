@@ -12,6 +12,9 @@ const KIND_LABEL: Record<string, string> = {
   cmd_ack_timeout: "Command not answered",
   order_failed: "Order failed",
   config_rejected: "Layout refused",
+  line_down: "Line stopped",
+  line_no_data: "No PLC data",
+  line_rejects: "High rejects",
 };
 
 export function alertLabel(kind: string): string {
@@ -29,23 +32,25 @@ interface Props {
   tick: number; // bumps on every alert change from the WebSocket
   canAck: boolean;
   robotId?: string; // only this robot's alerts
+  lineId?: string; // only this packaging line's alerts
   initial?: Alert[];
 }
 
 /** Open alerts, most serious first. Condition alerts (battery, no response, late order) close by
  * themselves when the problem goes away; the others wait for an operator to acknowledge them. */
-export function AlertList({ tick, canAck, robotId, initial }: Props) {
+export function AlertList({ tick, canAck, robotId, lineId, initial }: Props) {
   const [alerts, setAlerts] = useState<Alert[]>(initial ?? []);
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const url = `/api/alerts?state=open${robotId ? `&robot_id=${encodeURIComponent(robotId)}` : ""}`;
+    const url = `/api/alerts?state=open${robotId ? `&robot_id=${encodeURIComponent(robotId)}` : ""}`
+      + (lineId ? `&line_id=${encodeURIComponent(lineId)}` : "");
     const load = () => api.get<Alert[]>(url).then(setAlerts).catch(() => undefined);
     load();
     const id = window.setInterval(load, 10_000);
     return () => window.clearInterval(id);
-  }, [tick, robotId]);
+  }, [tick, robotId, lineId]);
 
   const ack = async (a: Alert) => {
     setBusy(a.id);
@@ -60,7 +65,7 @@ export function AlertList({ tick, canAck, robotId, initial }: Props) {
     }
   };
 
-  if (alerts.length === 0) return <p className="muted">No open alerts. All robots are fine.</p>;
+  if (alerts.length === 0) return <p className="muted">{lineId ? "No open alerts for this line." : "No open alerts. All robots are fine."}</p>;
   return (
     <>
       {error && <p className="error small">{error}</p>}
@@ -72,6 +77,9 @@ export function AlertList({ tick, canAck, robotId, initial }: Props) {
               <div className="alert-top">
                 <strong>{alertLabel(a.kind)}</strong>
                 {a.robot_id && !robotId && <a href={`#/robots/${encodeURIComponent(a.robot_id)}`} className="mono">{a.robot_id}</a>}
+                {typeof a.detail.line_id === "string" && !lineId && (
+                  <a href={`#/lines/${encodeURIComponent(a.detail.line_id)}`} className="mono">{a.detail.line_id}</a>
+                )}
                 <time title={new Date(a.opened_at).toLocaleString()}>{since(a.opened_at)}</time>
               </div>
               <p>{a.message}{typeof a.detail.count === "number" && a.detail.count > 1 ? ` (×${a.detail.count})` : ""}</p>

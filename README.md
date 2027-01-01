@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/Dongjeen/warehouse-robot-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/Dongjeen/warehouse-robot-fleet/actions/workflows/ci.yml)
 
-Virtual AMR (autonomous mobile robot) fleet for a warehouse: simulated robots publish their state over **MQTT**, a **FastAPI** backend validates and stores it in **PostgreSQL**, and a **React** dashboard shows every robot moving on the warehouse map in real time. A **commissioning (setup) screen** brings a new site online: floor plan and scale, racks and stop points, WMS location codes, robot registration with per-robot credentials, then a validated, versioned layout pushed to every robot. A **(fake) WMS sends orders**; the backend turns each location code into a stop point, gives the job to the robot with the shortest **A\* path** that has enough battery, follows it through acks and progress events, **re-assigns** it when a robot fails or never answers, and reports every status change back to the WMS by **webhook**. Everything is **secured end to end**: MQTT over TLS with a private CA and per-robot accounts, JWT login with roles on the dashboard, HMAC-signed WMS requests and webhooks, and a tamper-evident audit log, with an automated attack test in CI. **Operations** tools keep the fleet running day to day: alerts (low battery, no response for 30 s, late orders), charging rules, maintenance mode, a page per robot, and a pause button for one robot or the whole fleet.
+Virtual AMR (autonomous mobile robot) fleet for a warehouse: simulated robots publish their state over **MQTT**, a **FastAPI** backend validates and stores it in **PostgreSQL**, and a **React** dashboard shows every robot moving on the warehouse map in real time. A **commissioning (setup) screen** brings a new site online: floor plan and scale, racks and stop points, WMS location codes, robot registration with per-robot credentials, then a validated, versioned layout pushed to every robot. A **(fake) WMS sends orders**; the backend turns each location code into a stop point, gives the job to the robot with the shortest **A\* path** that has enough battery, follows it through acks and progress events, **re-assigns** it when a robot fails or never answers, and reports every status change back to the WMS by **webhook**. Everything is **secured end to end**: MQTT over TLS with a private CA and per-robot accounts, JWT login with roles on the dashboard, HMAC-signed WMS requests and webhooks, and a tamper-evident audit log, with an automated attack test in CI. **Operations** tools keep the fleet running day to day: alerts (low battery, no response for 30 s, late orders), charging rules, maintenance mode, a page per robot, and a pause button for one robot or the whole fleet. A **packaging-line dashboard** reads virtual **PLC** signals (PackML tags over MQTT) from two lines and shows **OEE** (availability × performance × quality), where the time went, a stop timeline, a Pareto of stop reasons and rejects by cause; operators give unexplained stops their real reason, and the dashboard can never send anything to a machine.
 
-실제 로봇 없이 노트북 한 대로, 가상 로봇들이 **MQTT**로 상태를 보내고 **FastAPI** 백엔드가 검증·저장한 뒤 **React** 웹 지도에 실시간으로 그리는 창고 로봇 관제 시스템입니다. **세팅(커미셔닝) 화면**에서 도면과 축척, 선반·정차 지점, WMS 로케이션 코드, 로봇 등록(로봇별 접속 정보)을 정하고, 검증을 통과한 레이아웃을 버전으로 배포해 모든 로봇에 내려보냅니다. **가짜 WMS가 주문을 보내면** 백엔드가 로케이션 코드를 정차 지점으로 바꾸고, **A\* 경로 거리**가 가장 짧고 배터리가 충분한 로봇에게 작업을 주며, 응답(ack)과 진행 이벤트를 따라가다 로봇이 실패하거나 대답하지 않으면 **다른 로봇에 재배정**하고, 모든 상태 변화를 **웹훅**으로 WMS에 돌려줍니다. 자체 CA로 MQTT를 TLS로 암호화하고 로봇마다 계정을 따로 주며, 대시보드는 JWT 로그인과 역할로, WMS 요청과 웹훅은 HMAC 서명으로 지키고, 감사 로그는 변조를 알아챌 수 있게 했습니다. 위조 요청이 막히는지는 CI의 공격 테스트가 매번 확인합니다. **운영 기능**으로 경고(배터리 부족, 30초 무응답, 늦어지는 주문), 충전 규칙, 정비 모드, 로봇별 상세 화면, 로봇 한 대 또는 전체 일시정지를 제공합니다.
+실제 로봇 없이 노트북 한 대로, 가상 로봇들이 **MQTT**로 상태를 보내고 **FastAPI** 백엔드가 검증·저장한 뒤 **React** 웹 지도에 실시간으로 그리는 창고 로봇 관제 시스템입니다. **세팅(커미셔닝) 화면**에서 도면과 축척, 선반·정차 지점, WMS 로케이션 코드, 로봇 등록(로봇별 접속 정보)을 정하고, 검증을 통과한 레이아웃을 버전으로 배포해 모든 로봇에 내려보냅니다. **가짜 WMS가 주문을 보내면** 백엔드가 로케이션 코드를 정차 지점으로 바꾸고, **A\* 경로 거리**가 가장 짧고 배터리가 충분한 로봇에게 작업을 주며, 응답(ack)과 진행 이벤트를 따라가다 로봇이 실패하거나 대답하지 않으면 **다른 로봇에 재배정**하고, 모든 상태 변화를 **웹훅**으로 WMS에 돌려줍니다. 자체 CA로 MQTT를 TLS로 암호화하고 로봇마다 계정을 따로 주며, 대시보드는 JWT 로그인과 역할로, WMS 요청과 웹훅은 HMAC 서명으로 지키고, 감사 로그는 변조를 알아챌 수 있게 했습니다. 위조 요청이 막히는지는 CI의 공격 테스트가 매번 확인합니다. **운영 기능**으로 경고(배터리 부족, 30초 무응답, 늦어지는 주문), 충전 규칙, 정비 모드, 로봇별 상세 화면, 로봇 한 대 또는 전체 일시정지를 제공합니다. **포장 라인 대시보드**는 포장 라인 2개의 가상 **PLC 신호**(MQTT로 오는 PackML 태그)를 읽어 **OEE**(가동률 × 성능 × 품질), 시간 손실, 정지 타임라인, 정지 사유 파레토, 원인별 불량을 보여 줍니다. 사유 없이 멈춘 정지는 운영자가 사유를 입력하고, 대시보드에서 기계로는 아무것도 보낼 수 없습니다.
 
 ![Live dashboard: orders from the fake WMS, each robot driving its A* route to a rack slot and on to a pack station](docs/demo.gif)
 
-> **Status / 진행 상황:** Phases 1–6 of 8 — live telemetry and map, the commissioning screens, WMS orders with robot assignment, security (TLS, login and roles, signed WMS calls, audit log) and operations (alerts, charging rules, maintenance, pause). Azure deployment comes next ([roadmap](#roadmap--개발-계획)).
-> 8단계 중 6단계(실시간 지도 + 세팅 화면 + WMS 주문 배정 + 보안 + 운영 기능)까지 완료. 다음은 Azure 배포입니다.
+> **Status / 진행 상황:** Done: phases 1–6 and 8 — live telemetry and map, the commissioning screens, WMS orders with robot assignment, security (TLS, login and roles, signed WMS calls, audit log), operations (alerts, charging rules, maintenance, pause) and the packaging-line OEE dashboard. Phase 7 (Azure deployment) is skipped for now so the project costs nothing to run; everything runs locally with Docker Compose ([roadmap](#roadmap--개발-계획)).
+> 1–6단계와 8단계(실시간 지도 + 세팅 화면 + WMS 주문 배정 + 보안 + 운영 기능 + 포장 라인 OEE 대시보드) 완료. 7단계 Azure 배포는 비용이 들어 지금은 하지 않았고, 모두 Docker Compose로 로컬에서 실행됩니다.
 
 ---
 
@@ -24,14 +24,16 @@ flowchart LR
   end
   R1 & R2 & R3 -- "MQTT over TLS 8883<br/>telemetry 1 Hz · status (LWT) · events · acks" --> B[(Mosquitto<br/>TLS · per-robot accounts · ACL)]
   PKI["pki (one-shot)<br/>dev CA + broker cert"] -.-> B
-  B -- subscribe wh/site01/robots/+/# --> API[FastAPI backend<br/>aiomqtt · Pydantic<br/>dispatcher · A*]
-  API --> DB[(PostgreSQL<br/>robots · layouts · orders · tasks<br/>webhook outbox · users · audit log)]
+  B -- "subscribe wh/site01/robots/+/#<br/>and wh/site01/lines/+/#" --> API[FastAPI backend<br/>aiomqtt · Pydantic<br/>dispatcher · A*]
+  API --> DB[(PostgreSQL<br/>robots · layouts · orders · tasks<br/>webhook outbox · users · audit log<br/>line minutes · line stops)]
   API -- "WebSocket /ws/live<br/>(token as first message)" --> UI[React dashboard<br/>login · live map · orders · audit]
   UI -- "REST /api/* + JWT (role)" --> API
   Setup["Setup screen<br/>(admin only)"] -- "REST /api/setup/*" --> API
   API -- "retained config · cmd assign_task / cancel_task" --> B
   WMS["Fake WMS<br/>(own service)"] -- "POST /api/wms/orders<br/>HMAC-signed, idempotent" --> API
   API -- "webhook: order status (HMAC-signed)" --> WMS
+  PLC["PLC gateway (sim)<br/>PKG-L1 · PKG-L2"] -- "MQTT over TLS<br/>PackML tags 1 Hz · status (LWT)<br/>write-only account" --> B
+  UI -- "REST /api/lines (OEE, stops)" --> API
 ```
 
 - **Robots only talk to the broker; the browser only talks to the backend.** Broker credentials never reach the browser, and the simulator can later be swapped for a real robot SDK without touching the UI.
@@ -48,6 +50,7 @@ flowchart LR
 | Setup screen · 세팅 화면 | React SVG editor in meters (draw, drag, resize, polygons, grid snap) — no extra libraries |
 | Orders · 주문 배정 | A\* on the layout's occupancy grid (8 directions, no corner cutting, string-pulled), PostgreSQL row locks + partial unique indexes, transactional outbox for webhooks |
 | Fake WMS · 가짜 WMS | small FastAPI service (`wms/`): sends orders, receives webhooks, shows them on a page |
+| Packaging lines · 포장 라인 | virtual PLC gateway (`plc/`, paho-mqtt) sending OMAC PackML-style tags; OEE, stops and rejects per minute in PostgreSQL; zoneinfo for shift boundaries |
 | Database · DB | PostgreSQL 16 |
 | Dashboard · 대시보드 | React 19, TypeScript, Vite, SVG map in meters |
 | Run · 실행 | Docker Compose, GitHub Actions CI |
@@ -73,10 +76,19 @@ Upgrading from phase 4: phase 5 needs new `.env` values (`JWT_SECRET`, `MQTT_DEM
 Upgrading from phase 5: no new `.env` values; `docker compose up --build` adds the new tables by itself (migration `0005`).
 5단계에서 올라오는 경우 `.env`는 그대로 두고 `docker compose up --build`만 하면 됩니다(새 표는 자동으로 추가).
 
+Upgrading from phase 6: phase 8 needs one new `.env` value, the secret the PLC gateways' broker passwords come from. Add it and rebuild (the new tables are added by migration `0006`):
+6단계에서 올라오는 경우 `.env`에 값 하나(PLC 게이트웨이 비밀번호용 비밀값)를 추가하고 다시 빌드합니다.
+
+```bash
+echo "MQTT_DEMO_PLC_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+docker compose up -d --build
+```
+
 | Open · 주소 | What · 내용 |
 | --- | --- |
 | http://localhost:8080 | Live dashboard · 실시간 대시보드 |
 | http://localhost:8080/#/orders | Orders screen · 주문 화면 |
+| http://localhost:8080/#/lines | Packaging lines: OEE, stop timeline, stop reasons, rejects · 포장 라인 대시보드 |
 | http://localhost:8080/#/robots/AMR-01 | Robot page: battery history, alerts, pause / charger / maintenance buttons · 로봇 상세 화면 |
 | http://localhost:8080/#/setup | Setup screen (admin) · 세팅 화면 |
 | http://localhost:8080/#/audit | Audit log and hash-chain check (admin) · 감사 로그 |
@@ -94,6 +106,8 @@ docker compose start simulator    # they come back · 다시 온라인
 SIM_FAST_DRAIN=AMR-02=8 docker compose up -d simulator  # AMR-02 drains 8x faster → battery alerts, charging rules · 배터리 경고와 충전 규칙
 SIM_LINK_DROP=AMR-03:60:40 docker compose up -d simulator  # AMR-03 goes silent for 40 s every 100 s → "no response" alert · 통신 끊김 경고
 python3 scripts/smoke-ops.py      # pause, maintenance, robot page, radio outage (also runs in CI) · 운영 기능 자동 테스트
+PLC_EVENT_SCALE=6 docker compose up -d plc   # packaging lines stop 6x as often (and 6x shorter) · 라인 정지를 자주
+python3 scripts/smoke-lines.py    # PLC tags, OEE, stop reasons by role, gateway ACL (also runs in CI) · 포장 라인 자동 테스트
 ./scripts/acl-demo.sh             # AMR-02 tries to spoof AMR-01's telemetry → blocked · 남의 토픽 쓰기 차단 시연
 python3 scripts/smoke-security.py # every attack in the Security section, one line each · 보안 공격 테스트
 ./scripts/smoke-setup.sh          # whole setup flow end to end (also runs in CI) · 세팅 전체 흐름 자동 테스트
@@ -277,6 +291,57 @@ The robot is told with a `pause` / `resume` command, and its own telemetry (`sta
 
 **Simulator switches for demos · 시연용 시뮬레이터 스위치:** `SIM_FAST_DRAIN=AMR-02=8` (one robot drains 8x faster), `SIM_LINK_DROP=AMR-03:60:40` (after 60 s, 40 s of radio silence, repeating; the robot stays connected, so only the silence tells). `scripts/smoke-ops.py` uses the second one in CI to check that the "no response" alert opens after 30 s and closes by itself.
 
+## Packaging lines · 포장 라인 (OEE)
+
+The robots feed a packaging plant, so the last screen looks at the lines themselves: is each line running, how well, and why not. A virtual **PLC gateway** (`plc/plc_sim.py`) plays two lines, a stand-up pouch line and a flat-bag line, and sends their signals once per second. The backend turns them into production per minute and a list of stops, and `#/lines` shows **OEE** for the current shift or the last 1 / 8 / 24 hours.
+로봇이 포장 공장에 자재를 대는 상황을 가정하고, 마지막 화면은 포장 라인 자체를 봅니다. 가상 **PLC 게이트웨이**가 파우치 라인과 평판 봉투 라인 2개의 신호를 1초마다 보내고, 백엔드가 분 단위 생산량과 정지 목록으로 바꾸며, `#/lines` 화면이 현재 근무조 또는 최근 1/8/24시간의 **OEE**를 보여 줍니다.
+
+![Packaging lines: OEE per line, where the time went, state timeline, Pareto of stop reasons, rejects, stops waiting for a reason](docs/lines.png)
+
+**The signals · PLC 신호** follow OMAC **PackML** (ISA-TR88), the state model and tag names packaging machines commonly expose. A real plant would read them from the PLC over OPC UA or Modbus with an edge gateway; here the gateway is simulated and publishes them over MQTT ([`shared/fleet_schemas/plc.py`](shared/fleet_schemas/plc.py)):
+신호는 포장 기계가 흔히 쓰는 **PackML** 상태 모델과 태그 이름을 따릅니다. 실제 공장이라면 엣지 게이트웨이가 OPC UA나 Modbus로 PLC에서 읽을 값을, 여기서는 가상 게이트웨이가 MQTT로 보냅니다.
+
+| PackTag | Field | Meaning · 의미 |
+| --- | --- | --- |
+| `Status.StateCurrent` | `state` | `execute` (producing), `idle`, `held` (fault, e-stop, roll change), `suspended` (no film, case packer full), `stopped` (changeover), `aborted` |
+| `Status.CurMachSpeed` / `MachSpeed` | `cur_speed_ppm` / `rated_speed_ppm` | packs per minute now / rated for this product |
+| `Admin.ProdProcessedCount` / `ProdDefectiveCount` | `processed_count` / `defective_count` | cumulative counters since the PLC started, rejects also by cause (`seal`, `print`, `weight`, `zipper`) |
+| `Admin.StopReason.ID` | `stop_reason` | 1xx machine faults, 2xx material (starved / blocked), 3xx changeovers, 4xx planned stops; 0 = none given |
+
+**OEE · 설비 종합 효율** ([`backend/app/lines/oee.py`](backend/app/lines/oee.py), unit tested):
+
+```text
+planned production time = running time + unplanned stop time        (planned stops are left out)
+Availability = running time / planned production time                 가동률
+Performance  = packs made / packs at rated speed for the running time  성능
+Quality      = good packs / packs made                                 품질
+OEE          = Availability × Performance × Quality
+```
+
+The screen also shows the same numbers as lost time ("where the time went"): unplanned stops, slow running and time spent making rejects, next to fully productive time. Time without PLC data is neither running nor stopped and is shown on its own.
+같은 값을 잃어버린 시간으로도 보여 줍니다(계획에 없던 정지, 느린 운전, 불량을 만든 시간, 온전히 생산한 시간). PLC 데이터가 없던 시간은 운전도 정지도 아닌 별도 항목입니다.
+
+**Stops · 정지:** every time a line isn't producing is a stop with a reason: *unplanned* (faults, material, changeovers and roll changes: they count against availability) or *planned* (scheduled break, no production scheduled, cleaning: left out of OEE). A line that stops without a reason code (someone pressed stop on the HMI) is filed as **900 "unknown"** and highlighted; an **operator** picks the real reason from the list, and the change goes to the audit log while the PLC's own reason stays in the record. Turning a stop into a *planned* one raises the availability figure, so only an **admin** may do that.
+라인이 생산하지 않는 모든 시간은 사유가 있는 정지입니다. 계획에 없던 정지(고장, 자재, 제품 교체)는 가동률을 깎고, 계획된 정지(휴식, 생산 계획 없음, 청소)는 OEE에서 빠집니다. 사유 없이 멈추면 **900 "원인 불명"**으로 기록되고, **운영자**가 실제 사유를 고르면 감사 로그에 남습니다(PLC가 보낸 원래 사유도 보존). 정지를 "계획된 정지"로 바꾸면 가동률이 좋아 보이므로 **관리자**만 할 수 있습니다.
+
+**Alerts · 경고** (in the same alert list as the robots'): a line stopped (unplanned) for more than **3 minutes**; no PLC data for **30 s**; rejects above **3 %** over the last 10 minutes (at least 100 packs; it closes below 2 %).
+경고: 계획에 없던 정지가 3분 넘게 이어질 때, PLC 데이터가 30초 없을 때, 최근 10분 불량률이 3 %를 넘을 때(100개 이상일 때만 판단, 2 % 아래로 내려가면 닫힘).
+
+### Design decisions · 설계 결정
+
+- **Cumulative counters, not "packs since last message".** The backend takes the difference between two messages, so a lost message loses nothing. A new `boot_id` tells it the PLC restarted and its counters began again at 0; the first message ever only sets the baseline.
+  PLC 카운터는 누적값이라 두 메시지의 차이로 계산합니다. 메시지 하나를 잃어도 수량은 빠지지 않고, `boot_id`가 바뀌면 PLC 재시작(카운터 0부터)으로 봅니다.
+- **Time belongs to the state before the message**, split into calendar minutes with the ideal output for that time (rated speed × time), because the rated speed changes with the product. A gap over 5 s counts as no data, not as running. Tags stamped more than 2 minutes away from the server clock are refused, so a PLC with a wrong clock can't put production into the wrong hour.
+  두 메시지 사이의 시간은 앞 메시지의 상태로 계산하고, 제품마다 정격 속도가 달라서 분마다 이론 생산량을 함께 저장합니다. 5초가 넘는 공백은 운전이 아니라 "데이터 없음"이고, 서버 시계와 2분 넘게 차이 나는 메시지는 받지 않습니다.
+- **Downtime is computed from the stops, production from the minutes.** That way a stop that gets a new reason (unknown → cutter jam, or unplanned → planned by an admin) changes the OEE of every window it touches, without rewriting stored minutes.
+  정지 시간은 정지 목록에서, 생산량은 분 단위 표에서 계산합니다. 그래서 정지 사유를 고치면 관련된 모든 기간의 OEE가 저장값을 고치지 않고도 바로 바뀝니다.
+- **Read only towards the machines.** There is no command topic for a line and no API route that writes to one; each gateway's broker account (its own password, from a secret separate from the robots') may publish its own line's tags and status and subscribe to nothing. Starting or stopping a machine stays on its HMI, in line with keeping the control network separate from the reporting side (IEC 62443 zones). `scripts/smoke-lines.py` checks this against the running broker.
+  라인에는 명령 토픽도, 쓰기 API도 없습니다. 게이트웨이 계정은 자기 라인 태그와 상태만 쓸 수 있고 아무것도 구독할 수 없습니다. 기계를 켜고 끄는 일은 현장 HMI에 남겨 제어망과 보고용 시스템을 분리합니다.
+- **Shifts in the plant's time zone.** `PLANT_TZ` and `SHIFT_STARTS` (default `UTC`, `06:00,14:00,22:00`) define "this shift", with daylight saving handled by `zoneinfo`; the screen shows times in that zone.
+  근무조 경계는 공장 시간대(`PLANT_TZ`, `SHIFT_STARTS`) 기준이고, 화면 시각도 그 시간대로 보여 줍니다.
+
+**Simulator switches · 시뮬레이터 스위치:** `PLC_EVENT_SCALE=6` (stops 6x as often and 6x shorter; production itself stays real time), `PLC_DEMO_STOP=PKG-L1:15:20` (after 15 s, one 20 s stop without a reason code, which CI classifies).
+
 ## MQTT topics · 토픽
 
 All topics follow `wh/{site}/robots/{robot_id}/...`. 모든 토픽은 한 가지 틀을 씁니다.
@@ -290,6 +355,8 @@ All topics follow `wh/{site}/robots/{robot_id}/...`. 모든 토픽은 한 가지
 | `config/ack` | robot → server | 1 | no | `config_id` and layout version the robot applied |
 | `cmd` | server → robot | 1 | no | `assign_task` (pickup, drop-off, three routes), `cancel_task`, `go_to` (route to a charger or waiting point), `pause`, `resume`, with `cmd_id` and `expires_at`. Only the backend account may write here |
 | `cmd/ack` | robot → server | 1 | no | `cmd_id`, accepted or refused with a reason |
+
+Packaging lines use `wh/{site}/lines/{line_id}/...` with `tags` (PLC gateway → server, QoS 0, every second: PackML state, speed, cumulative counters, stop reason, product, work order) and `status` (QoS 1, retained, `offline` as Last Will). There is no topic towards a line. 포장 라인은 `tags`와 `status` 두 토픽만 있고, 라인 쪽으로 가는 토픽은 없습니다.
 
 ```json
 {"ts": "2027-01-05T09:12:03.120Z", "seq": 18233, "x": 12.5, "y": 4.0, "heading_deg": 90,
@@ -331,6 +398,7 @@ The rule from the design: **if one robot, one password or one captured request l
 | Someone reads or changes MQTT traffic · 통신 엿보기·변조 | **TLS only** (8883, TLS 1.2+); the plain 1883 port is gone. A dev CA is made on first start; clients trust *only* that CA and check the host name | `infra/pki`, `infra/mosquitto/mosquitto.conf` |
 | A fake broker · 가짜 브로커 | robots and backend refuse any certificate not signed by our CA, before sending a password | `fleet.py`, `sim.py` (`tls_context`) |
 | One robot is stolen · 로봇 한 대 탈취 | every robot has **its own password** (demo robots too, derived per robot); the ACL lets a robot write only its own telemetry/status/events/acks and read only its own cmd/config. Only `backend` may send commands | `infra/mosquitto/acl`, `fleet_schemas/demo_credentials.py` |
+| A PLC gateway is taken over, or someone tries to command a machine · PLC 게이트웨이 탈취, 기계 명령 | each line's gateway has its own password from a **separate secret** (knowing it gives no robot password); it may only publish its own line's `tags`/`status` and **subscribe to nothing**; there is no command topic or write route for a line | `infra/mosquitto/acl`, `plc.py`, `smoke-lines.py` |
 | Fake commands · 가짜 명령 | robots can't write `cmd` at all, even to themselves; robots drop expired commands and repeated `cmd_id`s | ACL, `sim.py` |
 | A dashboard user does too much · 화면 권한 남용 | **JWT with a role**, checked on every route: viewer (look) < operator (orders) < admin (setup, users, audit) | `backend/app/auth/deps.py` |
 | Stolen access token · 토큰 탈취 | token lives 15 min, only in page memory (not `localStorage`); algorithm pinned to HS256 (`alg: none` and algorithm swaps are refused) | `auth/tokens.py`, `frontend/src/auth.ts` |
@@ -350,7 +418,7 @@ The rule from the design: **if one robot, one password or one captured request l
 
 - **Own CA, not the system trust store.** The broker certificate (EC P-256, 397 days, names `mqtt`, `localhost`, `127.0.0.1`) is signed by a CA made on your machine. The CA key stays in a volume only the one-shot `pki` container mounts; the broker gets its own key, every client gets just `ca.crt`. Trusting only this CA means even a valid public certificate for "mqtt" can't impersonate the broker. `docker compose down -v` throws the whole PKI away.
   시스템의 공인 CA가 아니라 내 컴퓨터에서 만든 CA 하나만 믿습니다. CA 키는 `pki` 컨테이너만 보고, 브로커는 자기 키만, 로봇은 `ca.crt`만 받습니다.
-- **Per-robot passwords for the demo robots too.** Phase 3 gave robots from the setup screen their own password, but the three demo robots shared one, which quietly broke the ACL: AMR-02's password *was* AMR-01's. Now each is `HMAC(secret, robot id)`, so knowing one tells you nothing about another; the broker holds only PBKDF2 hashes. (Phase 7 moves to one X.509 certificate per robot on Azure Event Grid.)
+- **Per-robot passwords for the demo robots too.** Phase 3 gave robots from the setup screen their own password, but the three demo robots shared one, which quietly broke the ACL: AMR-02's password *was* AMR-01's. Now each is `HMAC(secret, robot id)`, so knowing one tells you nothing about another; the broker holds only PBKDF2 hashes. (One X.509 certificate per robot would be the next step; see "Not done yet".)
   3단계까지 데모 로봇 3대는 비밀번호를 같이 써서, AMR-02의 비밀번호로 AMR-01로 로그인할 수 있었습니다. 이제 로봇마다 다릅니다.
 - **Short access token + rotating refresh token.** A JWT can't be revoked before it expires, so it lives 15 minutes and sits in memory where an injected script can't simply read it from storage. The long-lived part is the refresh token, which JavaScript can't read at all, is only good once, and can be revoked in the database (logout, disabling a user, changing a role or password ends every open login). Reuse detection: if an already used refresh token shows up again, one of the two holders is a thief, so the whole login family is revoked. Refreshing never extends a login past 12 hours.
   JWT는 만료 전에는 취소할 수 없어서 15분만 살게 하고 메모리에만 둡니다. 오래 사는 리프레시 토큰은 JavaScript가 못 읽는 쿠키에 있고, 한 번 쓰면 바뀌며, 이미 쓴 토큰이 다시 오면 그 로그인 전체를 끊습니다.
@@ -413,8 +481,8 @@ curl -i -X POST localhost:8000/api/wms/orders -H 'content-type: application/json
   -u backend -P "$(grep ^MQTT_BACKEND_PASSWORD= .env | cut -d= -f2)" -t 'wh/#' -v   # watch the robots over TLS
 ```
 
-**Not done yet · 남은 것:** HTTPS for the dashboard itself (on Azure it sits behind an HTTPS ingress, then `COOKIE_SECURE=true`); X.509 client certificates per robot (phase 7, Event Grid); secrets in Key Vault instead of `.env` (phase 7); MFA; login throttling by the real client address behind a proxy (today the dashboard's logins all come through nginx, so the per-client limit counts nginx); a revoked login's access token stays valid for up to 15 minutes.
-남은 것: 대시보드 HTTPS(Azure에서), 로봇별 X.509 인증서, Key Vault, 다중 인증, 프록시 뒤 실제 IP 기준 제한, 로그아웃 후 최대 15분 남는 액세스 토큰.
+**Not done yet · 남은 것:** HTTPS for the dashboard itself (behind an HTTPS reverse proxy or cloud ingress, then `COOKIE_SECURE=true`); X.509 client certificates per robot; secrets in a secret store instead of `.env`; MFA; login throttling by the real client address behind a proxy (today the dashboard's logins all come through nginx, so the per-client limit counts nginx); a revoked login's access token stays valid for up to 15 minutes.
+남은 것: 대시보드 HTTPS(HTTPS 프록시 뒤에서), 로봇별 X.509 인증서, 비밀값 저장소, 다중 인증, 프록시 뒤 실제 IP 기준 제한, 로그아웃 후 최대 15분 남는 액세스 토큰.
 
 ## Project structure · 폴더 구조
 
@@ -426,12 +494,14 @@ warehouse-robot-fleet/
 │  ├─ app/audit.py     # hash-chained audit log · 감사 로그
 │  ├─ app/setup/       # commissioning: geometry, slots, CSV, validation, configs, API · 세팅 화면 백엔드
 │  ├─ app/orders/      # A* (pathfind), robot choice (planner), states, dispatcher (engine), API · 주문 배정
-│  └─ app/ops/         # alert and charging rules, pause / maintenance, robot page API · 운영 기능
-├─ frontend/           # React + TS: live map, orders, robot page, setup screen (src/setup), nginx · 화면
+│  ├─ app/ops/         # alert and charging rules, pause / maintenance, robot page API · 운영 기능
+│  └─ app/lines/       # PLC tags -> production per minute and stops, OEE, line alerts, API · 포장 라인
+├─ frontend/           # React + TS: live map, orders, robot page, lines (src/lines), setup (src/setup), nginx · 화면
+├─ plc/                # virtual PLC gateway for the packaging lines (PackML tags) · 가상 PLC
 ├─ wms/                # fake WMS: sends orders, receives webhooks · 가짜 WMS
 ├─ shared/
-│  ├─ fleet_schemas/   # MQTT message models + topic helpers, HMAC signing, demo robot passwords · 공용 모델
-│  └─ layout/          # warehouse.json: seed layout v1 + demo robots · 첫 레이아웃과 데모 로봇
+│  ├─ fleet_schemas/   # MQTT message models + topic helpers, PLC tags, HMAC signing, demo passwords · 공용 모델
+│  └─ layout/          # warehouse.json: seed layout v1 + demo robots; lines.json: demo lines · 첫 레이아웃, 데모 로봇·라인
 ├─ infra/mosquitto/    # broker config (TLS), ACL, password bootstrap · 브로커 설정
 ├─ infra/pki/          # one-shot container: dev CA and broker certificate · 개발용 인증서
 ├─ scripts/            # demos, end-to-end and attack tests, fleet.py client, new-env.sh · 시연·테스트
@@ -463,10 +533,10 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 4. ✅ **Orders & assignment · 주문과 배정** — fake WMS, `POST /api/wms/orders` (idempotent), A* path cost, assignment loop with row locking, ack timeout and re-assignment, WMS webhook (outbox), orders screen and routes on the live map
 5. ✅ **Security · 보안** — MQTT over TLS 8883 with a private CA, per-robot credentials (demo robots too), JWT login with viewer/operator/admin roles and rotating refresh tokens, HMAC-signed WMS calls and webhooks with replay protection, hash-chained append-only audit log, automated attack test in CI
 6. ✅ **Operations · 운영 기능** — alerts (battery, 30 s silence, late orders, failures) that open and close by rule, charging rules with charger spots and a waiting point, maintenance mode, robot page with battery history, fleet and robot pause that survives restarts, simulator switches for radio outages and fast drain
-7. ⬜ **Azure deployment · 배포** — Container Apps, Azure Database for PostgreSQL, Key Vault, Event Grid MQTT broker
-8. ⬜ **Optional · 선택** — packaging-line dashboard from virtual PLC signals
+7. ⏭️ **Azure deployment · 배포 (skipped · 건너뜀)** — left out for now because it costs money to keep running; the stack runs locally with Docker Compose. A cloud deployment (Container Apps, managed PostgreSQL, Key Vault, Event Grid MQTT) stays a possible later step. 비용 때문에 지금은 하지 않았고, 나중에 할 수 있는 선택지로 남겨 둡니다.
+8. ✅ **Packaging lines · 포장 라인** — virtual PLC gateway with PackML-style tags for two lines, write-only gateway accounts, production per minute and stops in PostgreSQL, OEE (availability, performance, quality) per shift or window, loss breakdown, state timeline, Pareto of stop reasons, rejects by cause, stop reasons by operators (planned only by admins, audited), line alerts, CI test
 
 ## Limits · 한계
 
-Robots don't avoid each other yet: two routes can cross and the simulated robots drive through each other (grid-cell reservation is still to be built; phase 6 covered the operator tools). Charger trips live in the backend's memory: after a backend restart a robot already on its way simply arrives and charges, and the rules send the others again. Assignment is greedy, one order at a time by priority, not a global optimum. The simulator keeps a robot's job in memory, so restarting it drops the jobs (the backend fails or re-queues those orders). No SLAM, one warehouse, one draft at a time, map origin fixed at the plan's top-left corner. Open security items are listed at the end of [Security](#security--보안).
-로봇끼리 충돌 회피는 아직 없어서 경로가 겹치면 가상 로봇이 서로 통과합니다(격자 칸 예약은 아직 만들지 않았고, 6단계는 운영 기능에 집중했습니다). 충전하러 가는 이동은 백엔드 메모리에만 있어서, 백엔드를 다시 켜면 가던 로봇은 그대로 도착해 충전하고 나머지는 규칙이 다시 보냅니다. 배정은 우선순위 순으로 한 건씩 고르는 방식이라 전체 최적은 아닙니다. 시뮬레이터를 다시 켜면 하던 작업을 잊습니다(백엔드가 그 주문을 실패 또는 재배정 처리). SLAM 없음, 창고 하나, 초안 하나, 원점 고정. 보안의 남은 일은 [보안](#security--보안) 끝에 적었습니다.
+Robots don't avoid each other yet: two routes can cross and the simulated robots drive through each other (grid-cell reservation is still to be built; phase 6 covered the operator tools). Charger trips live in the backend's memory: after a backend restart a robot already on its way simply arrives and charges, and the rules send the others again. Assignment is greedy, one order at a time by priority, not a global optimum. The simulator keeps a robot's job in memory, so restarting it drops the jobs (the backend fails or re-queues those orders). No SLAM, one warehouse, one draft at a time, map origin fixed at the plan's top-left corner. Packaging lines are registered from `shared/layout/lines.json` (no screen to add one), the PLC is simulated rather than read over OPC UA, there is no production plan to compare against (OEE uses running time and the PLC's rated speed), and a stop is one reason for its whole length (no splitting). Open security items are listed at the end of [Security](#security--보안).
+로봇끼리 충돌 회피는 아직 없어서 경로가 겹치면 가상 로봇이 서로 통과합니다(격자 칸 예약은 아직 만들지 않았고, 6단계는 운영 기능에 집중했습니다). 충전하러 가는 이동은 백엔드 메모리에만 있어서, 백엔드를 다시 켜면 가던 로봇은 그대로 도착해 충전하고 나머지는 규칙이 다시 보냅니다. 배정은 우선순위 순으로 한 건씩 고르는 방식이라 전체 최적은 아닙니다. 시뮬레이터를 다시 켜면 하던 작업을 잊습니다(백엔드가 그 주문을 실패 또는 재배정 처리). SLAM 없음, 창고 하나, 초안 하나, 원점 고정. 보안의 남은 일은 [보안](#security--보안) 끝에 적었습니다. 포장 라인은 `shared/layout/lines.json`으로만 등록하고(추가 화면 없음), PLC는 OPC UA로 읽는 대신 시뮬레이션이며, 생산 계획과 비교하지 않고(운전 시간과 PLC 정격 속도 기준), 정지 하나에는 사유 하나만 붙습니다.
