@@ -38,8 +38,6 @@ from .state import RobotSnapshot, Verdict, apply, find_silent, judge
 
 log = logging.getLogger("fleet")
 
-LOW_BATTERY_PCT = 30.0
-
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -71,9 +69,9 @@ class Fleet:
         self._published_configs: dict[str, str] = {}  # robot id -> config_id last sent
         self._last_sample: dict[str, datetime] = {}
         self._last_push: dict[str, datetime] = {}
-        self._low_battery_warned: set[str] = set()
         self._rejected_counts: dict[tuple[str | None, str], int] = {}
         self.dispatcher = None  # orders.engine.Dispatcher, set in main.py
+        self.ops = None  # ops.monitor.Operations (pause, maintenance, charging rules, alerts), set in main.py
 
     def contains(self, x: float, y: float) -> bool:
         w, h = self.map_size
@@ -122,6 +120,8 @@ class Fleet:
             del self.snapshots[rid]  # robot was deleted from the registry
             await self.hub.broadcast({"type": "robot_removed", "robot_id": rid})
         await self.publish_configs()
+        if self.ops is not None:
+            await self.ops.refresh()
         if self.dispatcher is not None:
             self.dispatcher.wake()
 
@@ -223,6 +223,8 @@ class Fleet:
 
         now = utcnow()
         snap = apply(msg, robot_id, received_at=now)
+        if prev is not None:  # operations flags are ours, not the robot's
+            snap.mode, snap.paused, snap.held = prev.mode, prev.paused, prev.held
         came_back = prev is not None and not prev.online
         status_changed = prev is None or prev.status != snap.status or came_back
         self.snapshots[robot_id] = snap
@@ -236,15 +238,10 @@ class Fleet:
                                        battery_pct=msg.battery_pct, status=msg.status))
             if came_back:
                 db.add(Event(robot_id=robot_id, type="back_online", severity="info", payload={}))
-            alert = self._battery_alert(snap)
-            if alert:
-                db.add(Event(robot_id=robot_id, type="low_battery", severity="warning",
-                             payload={"battery_pct": snap.battery_pct}))
             await db.commit()
 
-        if alert:
-            await self.hub.broadcast({"type": "alert", "robot_id": robot_id, "alert": "low_battery",
-                                      "severity": "warning", "battery_pct": snap.battery_pct})
+        if self.ops is not None:
+            await self.ops.on_telemetry(robot_id)  # battery alerts are opened by its rules loop
         await self._push(snap, force=status_changed)
         if self.dispatcher is not None:
             if status_changed:
@@ -266,6 +263,8 @@ class Fleet:
         async with SessionLocal() as db:
             db.add(Event(robot_id=robot_id, type=msg.type, severity=msg.severity, payload=msg.detail))
             await db.commit()
+        if self.ops is not None and await self.ops.on_robot_event(robot_id, msg):
+            return
         if self.dispatcher is not None:
             await self.dispatcher.on_task_event(robot_id, msg)
 
@@ -273,6 +272,8 @@ class Fleet:
         if robot_id not in self.robot_ids:
             await self._reject(robot_id, "unknown_robot", {"kind": "cmd/ack"})
             return
+        if self.ops is not None and await self.ops.on_cmd_ack(robot_id, msg):
+            return  # a pause / resume / go_to
         if self.dispatcher is not None:
             await self.dispatcher.on_cmd_ack(robot_id, msg)
 
@@ -290,6 +291,13 @@ class Fleet:
                 db.add(Event(robot_id=robot_id, type="config_rejected", severity="error",
                              payload={"layout_version": msg.layout_version, "error": robot.config_error}))
             await db.commit()
+        if self.ops is not None:
+            from .ops import alerts as A
+            if msg.ok:
+                await self.ops.resolve(A.key(A.CONFIG_REJECTED, robot_id))
+            else:
+                await self.ops.raise_alert(A.CONFIG_REJECTED, f"Refused layout v{msg.layout_version}: {robot.config_error}",
+                                           robot_id=robot_id)
         expected = self.configs.get(robot_id)
         await self.hub.broadcast({
             "type": "config_ack", "robot_id": robot_id, "layout_version": msg.layout_version, "ok": msg.ok,
@@ -319,23 +327,13 @@ class Fleet:
             await db.execute(self._upsert_state(snap))
             db.add(Event(robot_id=robot_id, type="offline", severity="warning", payload={"reason": reason}))
             await db.commit()
-        await self.hub.broadcast({"type": "alert", "robot_id": robot_id, "alert": "offline",
-                                  "severity": "warning", "reason": reason})
+        # the "no response" alert comes from the alert rules (after 30 s of silence)
+        await self.hub.broadcast({"type": "event", "robot_id": robot_id, "event": "offline"})
         await self._push(snap, force=True)
         if self.dispatcher is not None:
             await self.dispatcher.robot_offline(robot_id)
 
     # ---------------------------------------------------------------- helpers
-    def _battery_alert(self, snap: RobotSnapshot) -> bool:
-        """True once when the battery drops below the warning level."""
-        if snap.battery_pct < LOW_BATTERY_PCT and snap.status != "charging":
-            if snap.robot_id not in self._low_battery_warned:
-                self._low_battery_warned.add(snap.robot_id)
-                return True
-        elif snap.battery_pct >= LOW_BATTERY_PCT + 5:
-            self._low_battery_warned.discard(snap.robot_id)
-        return False
-
     async def _push(self, snap: RobotSnapshot, force: bool) -> None:
         now = utcnow()
         last = self._last_push.get(snap.robot_id)

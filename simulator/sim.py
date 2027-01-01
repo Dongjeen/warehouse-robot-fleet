@@ -7,6 +7,10 @@ per second and does the jobs the backend sends it:
                       ->  event task_picked  ->  drive route_to_dropoff  ->  drop (a few s)
                       ->  event task_completed  ->  drive route_home  ->  park / charge
     cmd cancel_task  ->  ack  ->  stop the job and drive route_home
+    cmd go_to        ->  ack  ->  drive the route (no order)  ->  event trip_arrived
+                          purpose "charge": charge until full at the charger
+    cmd pause        ->  ack  ->  stand still, keep the job and the route, report "paused"
+    cmd resume       ->  ack  ->  carry on
 
 The backend plans every route (A* around racks), so the robot only follows the points.
 A command is handled once per cmd_id: a repeated command gets the same ack again.
@@ -28,6 +32,11 @@ Switches for demos and tests:
     SIM_DRAIN_MULTIPLIER=8   battery drains 8x faster -> low-battery alerts
     SIM_DEAF_ROBOTS=AMR-02   these robots never answer commands -> backend re-assigns
     SIM_FAIL_PCT=20          a job fails at the pickup ("item not found") this % of the time
+    SIM_FAST_DRAIN=AMR-02=10 only these robots drain faster (robot=multiplier, comma separated)
+    SIM_LINK_DROP=AMR-03:60:40
+                             radio outage: after 60 s AMR-03 sends and hears nothing for 40 s,
+                             then again every 100 s (it stays connected, so no Last Will: the
+                             backend only notices the silence). Times are real seconds.
 """
 
 from __future__ import annotations
@@ -60,7 +69,7 @@ from fleet_schemas import (
     robot_topic,
 )
 from fleet_schemas.demo_credentials import demo_password
-from fleet_schemas.commands import TASK_AT_PICKUP, TASK_COMPLETED, TASK_FAILED, TASK_PICKED
+from fleet_schemas.commands import TASK_AT_PICKUP, TASK_COMPLETED, TASK_FAILED, TASK_PICKED, TRIP_ARRIVED
 
 log = logging.getLogger("sim")
 
@@ -76,6 +85,30 @@ DRAIN_MULTIPLIER = float(os.getenv("SIM_DRAIN_MULTIPLIER", "1.0"))
 TIME_SCALE = max(0.1, float(os.getenv("SIM_TIME_SCALE", "1.0")))
 DEAF = {r.strip() for r in os.getenv("SIM_DEAF_ROBOTS", "").split(",") if r.strip()}
 FAIL_PCT = float(os.getenv("SIM_FAIL_PCT", "0"))
+
+
+def _parse_fast_drain(spec: str) -> dict[str, float]:
+    out = {}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        rid, _, mult = part.partition("=")
+        out[rid.strip()] = float(mult or "8")
+    return out
+
+
+def _parse_link_drop(spec: str) -> dict[str, tuple[float, float]]:
+    """'AMR-03:60:40,AMR-01:30:35' -> {robot: (seconds online, seconds silent)}"""
+    out = {}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        bits = part.split(":")
+        rid = bits[0].strip()
+        up = float(bits[1]) if len(bits) > 1 and bits[1] else 60.0
+        down = float(bits[2]) if len(bits) > 2 and bits[2] else 40.0
+        out[rid] = (max(1.0, up), max(1.0, down))
+    return out
+
+
+FAST_DRAIN = _parse_fast_drain(os.getenv("SIM_FAST_DRAIN", ""))
+LINK_DROP = _parse_link_drop(os.getenv("SIM_LINK_DROP", ""))
 
 TICK_S = 0.1  # physics step (real seconds)
 TELEMETRY_EVERY_S = 1.0
@@ -104,6 +137,17 @@ class Job:
 
 
 @dataclass
+class Trip:
+    trip_id: str
+    purpose: str  # charge | park
+
+
+def in_rect(x: float, y: float, rect: list[float], margin: float = 0.3) -> bool:
+    rx, ry, rw, rh = rect
+    return rx - margin <= x <= rx + rw + margin and ry - margin <= y <= ry + rh + margin
+
+
+@dataclass
 class Robot:
     robot_id: str
     max_speed: float
@@ -118,6 +162,10 @@ class Robot:
     path: list[tuple[float, float]] = field(default_factory=list)  # points still to drive to
     dwell_left: float = 0.0
     job: Job | None = None
+    trip: Trip | None = None  # go_to without an order
+    paused: bool = False
+    charge_requested: bool = False  # arrived with a "charge" trip: charge until full
+    chargers: list[list[float]] = field(default_factory=list)  # charger rects from the config
     home: tuple[float, float] | None = None
     seq: int = 0
     config_id: str | None = None
@@ -136,6 +184,12 @@ class Robot:
                 self.x, self.y, self.heading, self.placed = pose.x, pose.y, pose.heading_deg, True
         self.config_id = cfg.config_id
         self.layout_version = cfg.layout_version
+        self.chargers = [z.rect for z in cfg.zones if z.type == "charger" and z.rect]
+
+    def at_charger(self) -> bool:
+        if any(in_rect(self.x, self.y, r) for r in self.chargers):
+            return True
+        return self.home is not None and math.dist((self.x, self.y), self.home) <= AT_HOME_M
 
     # ---- commands -------------------------------------------------------
     def handle_command(self, cmd: Command) -> CommandAck | None:
@@ -160,9 +214,35 @@ class Robot:
                 self.job = None
                 self.dwell_left = 0
                 self.path = list(cmd.route_home[1:]) if cmd.route_home else []
+            elif self.trip and self.trip.trip_id == cmd.task_id:
+                log.info("%s cancels trip %s", self.robot_id, cmd.task_id)
+                self.trip = None
+                self.path = list(cmd.route_home[1:]) if cmd.route_home else []
             return answer(True)
         if cmd.expires_at < utcnow():
             return answer(False, "expired")
+        if cmd.type == "pause":
+            if not self.paused:
+                log.info("%s pauses (%s)", self.robot_id, cmd.reason or "no reason")
+            self.paused = True
+            return answer(True)
+        if cmd.type == "resume":
+            if self.paused:
+                log.info("%s resumes", self.robot_id)
+            self.paused = False
+            return answer(True)
+        if cmd.type == "go_to":
+            if not self.placed:
+                return answer(False, "no home position yet")
+            if self.job is not None:
+                return answer(False, f"busy with {self.job.task_id}")
+            if not cmd.route:
+                return answer(False, "route missing")
+            self.trip = Trip(trip_id=cmd.task_id, purpose=cmd.purpose or "park")
+            self.path = list(cmd.route[1:]) or [cmd.route[0]]
+            self.charge_requested = False
+            log.info("%s drives to %s (%s)", self.robot_id, cmd.route[-1], self.trip.purpose)
+            return answer(True)
         if not self.placed:
             return answer(False, "no home position yet")
         if cmd.layout_version != self.layout_version:
@@ -175,6 +255,8 @@ class Robot:
                        home=list(cmd.route_home[1:]) if cmd.route_home else [])
         self.path = list(cmd.route_to_pickup[1:]) or [cmd.route_to_pickup[0]]
         self.dwell_left = 0  # stop charging and go
+        self.trip = None
+        self.charge_requested = False
         log.info("%s takes %s (order %s, pickup %s)", self.robot_id, cmd.task_id, cmd.order_id,
                  cmd.pickup.location_code if cmd.pickup else "?")
         return answer(True)
@@ -183,7 +265,10 @@ class Robot:
     def step(self, dt: float, emit) -> None:
         if not self.placed:
             return
-        if self.dwell_left > 0:
+        if self.paused:  # stand still; the job, the route and the dwell timer wait
+            self.speed = 0.0
+            self.status = "paused"
+        elif self.dwell_left > 0:
             self.speed = 0.0
             self.status = "working"
             self.dwell_left -= dt
@@ -193,16 +278,18 @@ class Robot:
             self._move(dt, emit)
         else:
             self._rest(dt)
-        drain = DRAIN[self.status] * DRAIN_MULTIPLIER * dt
+        drain = DRAIN.get(self.status, DRAIN["idle"]) * DRAIN_MULTIPLIER * FAST_DRAIN.get(self.robot_id, 1.0) * dt
         self.battery = max(0.0, min(100.0, self.battery - drain))
 
     def _rest(self, dt: float) -> None:
         self.speed = 0.0
-        at_home = self.home is not None and math.dist((self.x, self.y), self.home) <= AT_HOME_M
-        if at_home and (self.status == "charging" or self.battery < CHARGE_BELOW) and self.battery < CHARGE_UNTIL:
+        wants = self.status == "charging" or self.charge_requested or self.battery < CHARGE_BELOW
+        if self.at_charger() and wants and self.battery < CHARGE_UNTIL:
             self.status = "charging"
             self.battery = min(100.0, self.battery + CHARGE_RATE * dt)
         else:
+            if self.battery >= CHARGE_UNTIL:
+                self.charge_requested = False
             self.status = "idle"
 
     def _move(self, dt: float, emit) -> None:
@@ -226,6 +313,11 @@ class Robot:
     def _arrived(self, emit) -> None:
         job = self.job
         if job is None:
+            trip = self.trip
+            if trip is not None:  # end of a go_to route
+                self.trip = None
+                self.charge_requested = trip.purpose == "charge"
+                emit(TRIP_ARRIVED, {"trip_id": trip.trip_id, "purpose": trip.purpose})
             return  # back home
         if job.stage == "to_pickup":
             job.stage = "picking"
@@ -332,13 +424,24 @@ def make_client(robot: Robot) -> mqtt.Client:
     return client
 
 
-def process_inbox(robot: Robot) -> None:
+def silent(robot: Robot, elapsed_s: float) -> bool:
+    """True while the robot's radio is "down" (SIM_LINK_DROP): it sends and hears nothing."""
+    drop = LINK_DROP.get(robot.robot_id)
+    if drop is None:
+        return False
+    up, down = drop
+    return (elapsed_s % (up + down)) >= up
+
+
+def process_inbox(robot: Robot, deaf_now: bool = False) -> None:
     client = robot.client
     while True:
         try:
             item = robot.inbox.get_nowait()
         except queue.Empty:
             return
+        if deaf_now and not isinstance(item, RobotConfig):
+            continue  # radio down: the command is lost (the backend sends it again)
         if isinstance(item, RobotConfig):
             robot.apply_config(item)
             log.info("%s applied layout v%s (config %s, max %.1f m/s)", robot.robot_id, item.layout_version,
@@ -391,11 +494,17 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    started = time.monotonic()
+    quiet: dict[str, bool] = {}
+
     def emitter(robot: Robot):
         def emit(kind: str, detail: dict, severity: str = "info") -> None:
+            if quiet.get(robot.robot_id):
+                log.info("%s %s lost (radio down)", robot.robot_id, kind)
+                return
             ev = RobotEvent(ts=utcnow(), type=kind, severity=severity, detail=detail)
             robot.client.publish(topic(robot, "events"), ev.model_dump_json(), qos=1)
-            log.info("%s %s %s", robot.robot_id, kind, detail.get("task_id"))
+            log.info("%s %s %s", robot.robot_id, kind, detail.get("task_id") or detail.get("trip_id"))
         return emit
 
     emits = {r.robot_id: emitter(r) for r in robots}
@@ -406,11 +515,17 @@ def main() -> None:
         now = time.monotonic()
         dt, last = (now - last) * TIME_SCALE, now
         for robot in robots:
-            process_inbox(robot)
+            q = silent(robot, now - started)
+            if q != quiet.get(robot.robot_id, False):
+                log.info("%s radio %s", robot.robot_id, "DOWN (SIM_LINK_DROP)" if q else "back")
+            quiet[robot.robot_id] = q
+            process_inbox(robot, deaf_now=q)
             robot.step(dt, emits[robot.robot_id])
         if now >= next_telemetry:
             next_telemetry += TELEMETRY_EVERY_S
             for robot in robots:
+                if quiet.get(robot.robot_id):
+                    continue
                 if robot.placed and robot.client and robot.client.is_connected():
                     robot.client.publish(topic(robot, "telemetry"), robot.telemetry().model_dump_json(), qos=0)
 

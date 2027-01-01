@@ -62,7 +62,12 @@ async def env():
     main.fleet = Fleet(get_settings(), get_layout(), main.hub)
     main.dispatcher = Dispatcher(get_settings(), main.fleet, main.hub, publish=publish, clock=clock)
     main.fleet.dispatcher = main.dispatcher
+    from app.ops.monitor import Operations
+    main.ops = Operations(get_settings(), main.fleet, main.hub, main.dispatcher, publish=publish,
+                          clock=clock)
+    main.fleet.ops = main.dispatcher.ops = main.ops
     await main.fleet.seed_and_load()
+    await main.ops.load()
     # every demo robot has applied layout v1 and stands on its charger spot
     with sync.begin() as conn:
         conn.execute(text("UPDATE robots SET applied_layout_version = 1"))

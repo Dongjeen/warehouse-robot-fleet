@@ -70,5 +70,7 @@ jobs:
         run: ./scripts/smoke-orders.sh || (docker compose logs backend simulator wms; exit 1)
       - name: security (spoofed, unsigned and unauthorized requests are blocked)
         run: python3 scripts/smoke-security.py || (docker compose logs backend mqtt wms; exit 1)
+      - name: operations (fleet pause, maintenance, robot page, "no response" alert after a radio outage)
+        run: python3 scripts/smoke-ops.py || (docker compose logs backend simulator; exit 1)
       - if: always()
         run: docker compose down -v

@@ -36,6 +36,7 @@ from .. import audit
 from ..config import Settings
 from ..db import SessionLocal
 from ..models import ACTIVE_TASK_STATUSES, Event, Order, Robot, Task, WebhookOutbox
+from ..ops.alerts import CMD_ACK_TIMEOUT, ORDER_FAILED, active_elapsed_s
 from . import service, states
 from .planner import Candidate, Job, Option, choose
 from .site import Site, load_site
@@ -67,6 +68,7 @@ class Dispatcher:
         self._active_by_robot: dict[str, str] = {}  # robot id -> task wire id (mirror of the DB)
         self._orphan_cancelled: dict[str, datetime] = {}
         self.waiting_why: dict[int, dict[str, str]] = {}  # order id -> robot id -> reason (for the UI)
+        self.ops = None  # ops.monitor.Operations (phase 6): pause, maintenance, alerts; set in main.py
 
     # ------------------------------------------------------------------ site
     async def site(self) -> Site | None:
@@ -127,6 +129,7 @@ class Dispatcher:
                 continue
             pose = cfg.robot.home_pose
             cooling = self._cooldown.get(rid)
+            ops = self.ops
             out.append(Candidate(
                 robot_id=rid, x=snap.x, y=snap.y, status=snap.status,
                 online=snap.online and not (cooling and cooling > now),
@@ -134,6 +137,8 @@ class Dispatcher:
                 battery_return_pct=robot.battery_return_pct, home=(pose.x, pose.y) if pose else None,
                 layout_ok=robot.applied_layout_version == layout_version,
                 busy=rid in busy or snap.task_id is not None,
+                mode=ops.mode_of(rid) if ops else "active", held=ops.is_held(rid) if ops else False,
+                ops_reason=ops.busy_reason(rid) if ops else None,
             ))
         return out
 
@@ -148,6 +153,10 @@ class Dispatcher:
             )).scalars().all()
             if not waiting:
                 self.waiting_why.clear()
+                return 0
+            if self.ops is not None and self.ops.fleet_paused:
+                # orders keep arriving and wait; nothing is handed out until the fleet resumes
+                self.waiting_why = {o.id: {"*": "fleet paused"} for o in waiting}
                 return 0
             busy = set((await db.execute(select(Task.robot_id).where(Task.status.in_(ACTIVE_TASK_STATUSES)))).scalars())
             robots = {r.id: r for r in (await db.execute(select(Robot))).scalars()}
@@ -228,6 +237,8 @@ class Dispatcher:
             cmd = self._assign_command(task, order)
             wire = service.order_wire(order, task)
         self._active_by_robot[best.robot_id] = task.wire_id
+        if self.ops is not None:
+            self.ops.on_assigned(best.robot_id)
         log.info("order %s -> %s (%.1f m)", order.wms_order_id, best.robot_id, best.cost_m)
         await self._send(best.robot_id, cmd)
         await self._broadcast(wire)
@@ -255,7 +266,6 @@ class Dispatcher:
             await db.commit()
             wire = service.order_wire(o)
         await self._broadcast(wire)
-        await self.hub.broadcast({"type": "alert", "robot_id": None, "alert": "order_failed", "severity": "error"})
 
     # ------------------------------------------------------------------ robot answers
     async def on_cmd_ack(self, robot_id: str, ack: CommandAck) -> None:
@@ -348,6 +358,10 @@ class Dispatcher:
             slow = (await db.execute(select(Task).where(Task.status.in_(ACTIVE_TASK_STATUSES), Task.status != "sent",
                                                         Task.assigned_at < run_deadline)
                                      .with_for_update(skip_locked=True))).scalars().all()
+            # time the robot was held (paused, fleet paused) doesn't count
+            held = self.ops.held_since if self.ops is not None else {}
+            slow = [t for t in slow if active_elapsed_s(t.assigned_at, t.paused_s or 0.0, held.get(t.robot_id), now)
+                    > self.s.task_timeout_s]
             resend: list[tuple[str, Command]] = []
             cancel: list[tuple[str, str]] = []
             wires: list[dict] = []
@@ -375,7 +389,9 @@ class Dispatcher:
         for rid, tid in cancel:
             await self.send_cancel(rid, tid)
         for rid in alerts:
-            await self.hub.broadcast({"type": "alert", "robot_id": rid, "alert": "cmd_ack_timeout", "severity": "warning"})
+            if self.ops is not None:
+                await self.ops.raise_alert(CMD_ACK_TIMEOUT, "Did not answer a command (order given to another robot)",
+                                           robot_id=rid)
         for w in wires:
             await self._broadcast(w)
         if wires:
@@ -404,6 +420,46 @@ class Dispatcher:
             return
         self._orphan_cancelled[robot_id] = now
         await self.send_cancel(robot_id, reported)
+
+    # ------------------------------------------------------------------ give a job back
+    async def release_task(self, robot_id: str, reason: str, refuse_if_carrying: bool = False) -> dict | None:
+        """Take the robot's job away without blaming it (maintenance, empty battery): the task is
+        cancelled, the order goes back in the queue for another robot and its attempt counter stays
+        the same. With the item already on board the order can't go to another robot: then this
+        raises OpsError if `refuse_if_carrying`, otherwise it does nothing."""
+        from ..ops.monitor import OpsError
+
+        now = self.clock()
+        async with SessionLocal() as db:
+            task = (await db.execute(select(Task).where(Task.robot_id == robot_id, Task.status.in_(ACTIVE_TASK_STATUSES))
+                                     .with_for_update())).scalar_one_or_none()
+            if task is None:
+                return None
+            order = await db.get(Order, task.order_id, with_for_update=True)
+            if task.status == "delivering" or order.status == states.DELIVERING:
+                if refuse_if_carrying:
+                    raise OpsError(f"the robot is carrying the item of order {order.wms_order_id}; "
+                                   "wait for the drop-off or cancel that order first")
+                return None
+            task.status = "cancelled"
+            task.finished_at = now
+            task.fail_reason = reason[:120]
+            self._active_by_robot.pop(robot_id, None)
+            service.set_status(db, order, states.REQUEUED, robot_id=robot_id, now=now,
+                               detail={"reason": reason, "task_id": task.wire_id})
+            db.add(Event(robot_id=robot_id, type="order_released", severity="warning",
+                         payload={"task_id": task.wire_id, "wms_order_id": order.wms_order_id, "reason": reason}))
+            await db.commit()
+            wire = service.order_wire(order)
+            tid = task.wire_id
+        now = self.clock()
+        # no route home: the charging rules (or the pause) decide where the robot goes next
+        await self._send(robot_id, Command(
+            cmd_id=f"X-{uuid.uuid4().hex[:12]}", type="cancel_task", task_id=tid, issued_at=now,
+            expires_at=now + timedelta(seconds=self.s.cmd_ttl_s), layout_version=self.fleet.layout_version or 1))
+        await self._broadcast(wire)
+        self.wake()
+        return wire
 
     # ------------------------------------------------------------------ cancel
     async def cancel(self, order_id: int, reason: str = "cancelled by operator") -> dict:
@@ -520,3 +576,8 @@ class Dispatcher:
 
     async def _broadcast(self, order_wire: dict) -> None:
         await self.hub.broadcast({"type": "order_update", "order": order_wire})
+        if order_wire.get("status") == states.FAILED and self.ops is not None:
+            await self.ops.raise_alert(
+                ORDER_FAILED, f"Order {order_wire['wms_order_id']} failed: {order_wire.get('fail_reason') or 'no reason'}",
+                robot_id=order_wire.get("robot_id"), order_id=order_wire["id"],
+                detail={"wms_order_id": order_wire["wms_order_id"], "location_code": order_wire.get("location_code")})

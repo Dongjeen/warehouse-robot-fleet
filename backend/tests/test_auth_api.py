@@ -57,7 +57,12 @@ async def c():
     main.fleet = Fleet(get_settings(), get_layout(), main.hub)
     main.dispatcher = Dispatcher(get_settings(), main.fleet, main.hub, publish=None)
     main.fleet.dispatcher = main.dispatcher
+    from app.ops.monitor import Operations
+    main.ops = Operations(get_settings(), main.fleet, main.hub, main.dispatcher, publish=None
+                          )
+    main.fleet.ops = main.dispatcher.ops = main.ops
     await main.fleet.seed_and_load()
+    await main.ops.load()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
         yield client
 
@@ -69,7 +74,8 @@ async def _login(c, user, password=None):
 # ------------------------------------------------------------------ roles
 async def test_every_api_needs_a_token(c):
     for path in ("/api/robots", "/api/layout", "/api/events", "/api/orders", "/api/orders/stats",
-                 "/api/setup/robots", "/api/setup/layouts", "/api/users", "/api/audit", "/api/auth/me"):
+                 "/api/setup/robots", "/api/setup/layouts", "/api/users", "/api/audit", "/api/auth/me",
+                 "/api/fleet", "/api/alerts", "/api/robots/AMR-01/detail"):
         r = await c.get(path)
         assert r.status_code == 401, path
     assert (await c.get("/api/health")).status_code == 200  # health stays public (Docker checks it)
@@ -88,6 +94,18 @@ async def test_every_api_needs_a_token(c):
     ("admin", "GET", "/api/setup/robots", None, 200),
     ("admin", "GET", "/api/users", None, 200),
     ("admin", "GET", "/api/audit/verify", None, 200),
+    # operations (phase 6): everyone may look, stopping robots needs operator
+    ("viewer", "GET", "/api/fleet", None, 200),
+    ("viewer", "GET", "/api/alerts", None, 200),
+    ("viewer", "GET", "/api/robots/AMR-01/detail", None, 200),
+    ("viewer", "POST", "/api/fleet/pause", None, 403),
+    ("viewer", "POST", "/api/fleet/resume", None, 403),
+    ("viewer", "POST", "/api/robots/AMR-01/pause", None, 403),
+    ("viewer", "POST", "/api/robots/AMR-01/maintenance", None, 403),
+    ("viewer", "POST", "/api/robots/AMR-01/charge", None, 403),
+    ("viewer", "POST", "/api/alerts/1/ack", None, 403),
+    ("operator", "POST", "/api/robots/AMR-01/pause", None, 200),
+    ("operator", "POST", "/api/robots/NOPE-9/pause", None, 404),
 ])
 async def test_role_rules(c, role, method, path, body, want):
     r = await c.request(method, path, json=body, headers=bearer(role))

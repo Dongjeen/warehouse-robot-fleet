@@ -64,6 +64,15 @@ class Settings(BaseSettings):
     robot_cooldown_s: float = 60.0  # no new work for a robot that never answered a command
     battery_pct_per_m: float = 0.1  # battery used per meter driven (simulator: ~0.12 %/s at 1.2 m/s)
 
+    # ---- operations (phase 6): alerts, charging rules, pause
+    ops_every_s: float = 1.0  # how often the alert and charging rules run
+    silent_alert_after_s: float = 30.0  # "no response" alert after this much silence
+    task_delay_factor: float = 1.5  # a task is late after factor x (route time + dwell) + grace
+    task_delay_grace_s: float = 30.0
+    task_dwell_s: float = 15.0  # time at the rack slot and the drop-off together
+    hold_resend_s: float = 3.0  # a held robot that still moves gets the pause again (and vice versa)
+    trip_timeout_s: float = 300.0  # a charger or waiting trip that never arrives is sent again
+
 
 @lru_cache
 def get_settings() -> Settings:

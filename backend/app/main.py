@@ -19,6 +19,8 @@ from .live import LiveHub
 from .models import Event, MapImage, TelemetrySample
 from .orders import api as orders_api
 from .orders.engine import Dispatcher
+from .ops import api as ops_api
+from .ops.monitor import Operations
 from .setup import api as setup_api
 from .setup import service as setup_service
 
@@ -28,11 +30,12 @@ log = logging.getLogger("main")
 hub = LiveHub()
 fleet: Fleet | None = None
 dispatcher: Dispatcher | None = None
+ops: Operations | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global fleet, dispatcher
+    global fleet, dispatcher, ops
     settings = get_settings()
     check_secrets(settings)
     async with SessionLocal() as db:
@@ -42,9 +45,13 @@ async def lifespan(app: FastAPI):
     fleet = Fleet(settings, get_layout(), hub)
     dispatcher = Dispatcher(settings, fleet, hub, publish=fleet.publish_cmd)
     fleet.dispatcher = dispatcher
+    ops = Operations(settings, fleet, hub, dispatcher, publish=fleet.publish_cmd)
+    fleet.ops = dispatcher.ops = ops
     await fleet.seed_and_load()
+    await ops.load()
     tasks = [asyncio.create_task(fleet.run_mqtt()), asyncio.create_task(fleet.run_watchdog()),
-             asyncio.create_task(dispatcher.run()), asyncio.create_task(dispatcher.run_webhooks())]
+             asyncio.create_task(dispatcher.run()), asyncio.create_task(dispatcher.run_webhooks()),
+             asyncio.create_task(ops.run())]
     yield
     for t in tasks:
         t.cancel()
@@ -67,15 +74,17 @@ def check_secrets(s: Settings) -> None:
         raise RuntimeError("; ".join(problems) + " (see .env.example)")
 
 
-app = FastAPI(title="Warehouse Robot Fleet", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="Warehouse Robot Fleet", version="0.6.0", lifespan=lifespan)
 app.include_router(auth_api.auth)
 app.include_router(auth_api.admin_api)
 app.include_router(setup_api.router)
 app.include_router(orders_api.wms)
 app.include_router(orders_api.orders)
+app.include_router(ops_api.router)
 VIEWER = [Depends(deps.viewer)]
 setup_api.bind(lambda: _fleet(), hub)
 orders_api.bind(lambda: _dispatcher())
+ops_api.bind(lambda: _ops(), lambda: _fleet())
 
 
 def _fleet() -> Fleet:
@@ -86,6 +95,11 @@ def _fleet() -> Fleet:
 def _dispatcher() -> Dispatcher:
     assert dispatcher is not None
     return dispatcher
+
+
+def _ops() -> Operations:
+    assert ops is not None
+    return ops
 
 
 @app.get("/api/health")
@@ -193,7 +207,8 @@ async def live(ws: WebSocket):
     await hub.add(ws)
     try:
         await ws.send_json({"type": "snapshot", "user": {"username": p.username, "role": p.role},
-                            "robots": [snap.to_wire() for snap in _fleet().snapshots.values()]})
+                            "robots": [snap.to_wire() for snap in _fleet().snapshots.values()],
+                            "fleet": ops.state() if ops is not None else None})
         left = (p.expires_at - datetime.now(p.expires_at.tzinfo)).total_seconds() if p.expires_at else 0
         await asyncio.wait_for(_drain(ws), timeout=max(1.0, left))
     except asyncio.TimeoutError:

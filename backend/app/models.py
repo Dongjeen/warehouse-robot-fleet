@@ -45,6 +45,15 @@ class Robot(Base):
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     config_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # operations (phase 6). maintenance: no work, held in place. paused: an operator stopped it.
+    mode: Mapped[str] = mapped_column(String(16), server_default="active")  # active | maintenance
+    mode_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    mode_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mode_changed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    paused: Mapped[bool] = mapped_column(server_default="false")
+    # set while the robot is held for any reason (own pause, fleet pause, maintenance); the time
+    # a task spends held doesn't count towards its delay alert or its timeout (Task.paused_s)
+    held_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RobotState(Base):
@@ -326,6 +335,7 @@ class Task(Base):
     acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fail_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    paused_s: Mapped[float] = mapped_column(Float, server_default="0")  # time the robot was held
 
     @property
     def wire_id(self) -> str:
@@ -361,3 +371,48 @@ class WebhookOutbox(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --------------------------------------------------------------------------
+# Operations (phase 6): fleet pause and alerts.
+# --------------------------------------------------------------------------
+
+
+class FleetControl(Base):
+    """One row: is the whole fleet paused? (Orders still arrive; nothing is assigned.)"""
+
+    __tablename__ = "fleet_control"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    paused: Mapped[bool] = mapped_column(server_default="false")
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class Alert(Base):
+    """A problem someone should look at. Opened by the rules in app/ops/alerts.py (low battery,
+    no response for 30 s, task taking too long, ...) and closed by the same rules when the problem
+    goes away; alerts that are about something that happened (an order failed) stay open until an
+    operator acknowledges them. `key` = kind + robot + order: one open alert per problem."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        Index("uq_alerts_open_key", "key", unique=True, postgresql_where=text("resolved_at IS NULL")),
+        Index("ix_alerts_opened", "opened_at"),
+        Index("ix_alerts_robot", "robot_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[str] = mapped_column(String(16))  # info | warning | error
+    robot_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    message: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)

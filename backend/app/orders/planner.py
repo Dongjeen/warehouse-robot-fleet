@@ -1,8 +1,10 @@
 """Which robot gets an order. Pure functions over plain data, so every rule is unit tested.
 
 Rules (design doc, "작업 배정 로직"):
-  * candidates: online, not busy, layout applied, battery above the return level
-    (a robot topping up on the charger counts if it is above the warning level)
+  * candidates: online, not busy, mode active (not in maintenance), not paused, layout applied,
+    battery at or above the warning level (phase 6: a robot below it goes to charge first;
+    a robot on the charger counts once it is CHARGE_MARGIN_PCT above the warning level, so it
+    doesn't leave with just enough for one job and come straight back)
   * cost = path length robot -> pickup + pickup -> drop-off (A*, not straight line)
   * a robot whose battery would end below the return level after the job and the drive
     back to its charger is left out
@@ -21,6 +23,9 @@ class RouterLike(Protocol):
     def route(self, start: Point, goal: Point) -> Route | None: ...
 
 
+CHARGE_MARGIN_PCT = 20.0
+
+
 @dataclass(frozen=True)
 class Candidate:
     robot_id: str
@@ -34,6 +39,9 @@ class Candidate:
     home: Point | None  # home charger pose from the robot's config
     layout_ok: bool  # robot applied the published layout
     busy: bool  # has an active task (from the database) or reports a task id
+    mode: str = "active"  # active | maintenance (phase 6)
+    held: bool = False  # paused by an operator or by the fleet pause
+    ops_reason: str | None = None  # busy with operations: driving to a charger, charging until full
 
 
 @dataclass(frozen=True)
@@ -64,6 +72,12 @@ def availability(c: Candidate) -> str | None:
     """None if the robot may take a job, otherwise the reason it can't."""
     if not c.online:
         return "offline"
+    if c.mode != "active":
+        return "in maintenance"
+    if c.held or c.status == "paused":
+        return "paused"
+    if c.ops_reason:
+        return c.ops_reason
     if c.busy:
         return "busy"
     if not c.layout_ok:
@@ -74,8 +88,10 @@ def availability(c: Candidate) -> str | None:
         return "working"
     if c.battery_pct <= c.battery_return_pct:
         return "battery at return level"
-    if c.status == "charging" and c.battery_pct < c.battery_warn_pct:
+    if c.status == "charging" and c.battery_pct < c.battery_warn_pct + CHARGE_MARGIN_PCT:
         return "charging"
+    if c.battery_pct < c.battery_warn_pct:
+        return "battery below the warning level (going to charge)"
     return None
 
 

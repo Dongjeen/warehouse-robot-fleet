@@ -28,6 +28,10 @@ class RobotSnapshot:
     robot_ts: datetime  # time the robot put in the message
     last_seen_at: datetime  # time the server received it (used for offline detection)
     online: bool = True
+    # operations (phase 6), kept up to date by app/ops/monitor.py
+    mode: str = "active"  # active | maintenance
+    paused: bool = False  # this robot was paused by an operator
+    held: bool = False  # should stand still now: own pause, fleet pause or maintenance
 
     def to_wire(self) -> dict:
         return {
@@ -41,6 +45,9 @@ class RobotSnapshot:
             "task_id": self.task_id,
             "seq": self.seq,
             "last_seen_at": self.last_seen_at.isoformat(),
+            "mode": self.mode,
+            "paused": self.paused,
+            "held": self.held,
         }
 
 

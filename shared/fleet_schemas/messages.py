@@ -3,7 +3,8 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RobotStatus = Literal["idle", "moving", "working", "charging", "error"]
+# "paused": stopped by the backend (fleet pause, operator, maintenance); the job is kept.
+RobotStatus = Literal["idle", "moving", "working", "charging", "error", "paused"]
 ROBOT_STATUSES: tuple[str, ...] = get_args(RobotStatus)
 
 

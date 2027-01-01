@@ -92,6 +92,8 @@ services:
       SIM_TIME_SCALE: ${SIM_TIME_SCALE:-1.0}
       SIM_DEAF_ROBOTS: ${SIM_DEAF_ROBOTS:-}
       SIM_FAIL_PCT: ${SIM_FAIL_PCT:-0}
+      SIM_FAST_DRAIN: ${SIM_FAST_DRAIN:-}   # e.g. AMR-02=10: only that robot drains 10x faster
+      SIM_LINK_DROP: ${SIM_LINK_DROP:-}     # e.g. AMR-03:60:40: radio outage of 40 s every 100 s
     volumes:
       - pki-public:/pki:ro
     depends_on:
