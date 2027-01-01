@@ -65,6 +65,9 @@ services:
       WMS_HMAC_KEYS: ${WMS_HMAC_KEY_ID:-wms-1}:${WMS_HMAC_SECRET:?add WMS_HMAC_SECRET to .env (see .env.example)}
       WMS_WEBHOOK_SECRET: ${WMS_WEBHOOK_SECRET:?add WMS_WEBHOOK_SECRET to .env (see .env.example)}
       WMS_WEBHOOK_URL: http://wms:8090/webhook
+      MQTT_DEMO_PLC_SECRET: ${MQTT_DEMO_PLC_SECRET:?add MQTT_DEMO_PLC_SECRET to .env (see .env.example)}
+      PLANT_TZ: ${PLANT_TZ:-UTC}                     # shift boundaries of the packaging lines
+      SHIFT_STARTS: ${SHIFT_STARTS:-06:00,14:00,22:00}
     volumes:
       - mqtt-accounts:/var/lib/fleet/mqtt
       - pki-public:/pki:ro
@@ -94,6 +97,24 @@ services:
       SIM_FAIL_PCT: ${SIM_FAIL_PCT:-0}
       SIM_FAST_DRAIN: ${SIM_FAST_DRAIN:-}   # e.g. AMR-02=10: only that robot drains 10x faster
       SIM_LINK_DROP: ${SIM_LINK_DROP:-}     # e.g. AMR-03:60:40: radio outage of 40 s every 100 s
+    volumes:
+      - pki-public:/pki:ro
+    depends_on:
+      mqtt: { condition: service_healthy }
+      backend: { condition: service_healthy }
+
+  plc:  # virtual PLC gateway: packaging lines PKG-L1 and PKG-L2 send PackML tags (phase 8)
+    build:
+      context: .
+      dockerfile: plc/Dockerfile
+    environment:
+      MQTT_HOST: mqtt
+      MQTT_PORT: 8883
+      MQTT_CA_FILE: /pki/ca.crt
+      MQTT_DEMO_PLC_SECRET: ${MQTT_DEMO_PLC_SECRET}
+      SITE_ID: ${SITE_ID:-site01}
+      PLC_EVENT_SCALE: ${PLC_EVENT_SCALE:-1}   # e.g. 4: stops 4x as often and 4x shorter
+      PLC_DEMO_STOP: ${PLC_DEMO_STOP:-}        # e.g. PKG-L1:15:20: one stop without a reason code
     volumes:
       - pki-public:/pki:ro
     depends_on:

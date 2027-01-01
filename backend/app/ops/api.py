@@ -1,7 +1,7 @@
 """REST API for operations (phase 6).
 
     viewer    GET  /api/fleet                        fleet pause state and every robot's flags
-              GET  /api/alerts?state=open|all        alerts, newest first
+              GET  /api/alerts?state=open|all        alerts, newest first (&robot_id= / &line_id=)
               GET  /api/robots/{id}/detail           everything the robot page shows
     operator  POST /api/fleet/pause  /resume          stop or restart the whole fleet
               POST /api/robots/{id}/pause  /resume    one robot
@@ -159,6 +159,7 @@ async def robot_detail(robot_id: str, minutes: int = Query(60, ge=5, le=24 * 60)
 # ====================================================================== alerts
 @router.get("/alerts")
 async def list_alerts(state: str = Query("open", pattern="^(open|all)$"), robot_id: str | None = None,
+                      line_id: str | None = Query(None, pattern=r"^PKG-[A-Za-z0-9_-]{1,28}$"),
                       limit: int = Query(100, ge=1, le=500)):
     async with SessionLocal() as db:
         q = select(Alert)
@@ -166,6 +167,8 @@ async def list_alerts(state: str = Query("open", pattern="^(open|all)$"), robot_
             q = q.where(Alert.resolved_at.is_(None))
         if robot_id:
             q = q.where(Alert.robot_id == robot_id)
+        if line_id:  # packaging-line alerts (phase 8): key is kind:line:-
+            q = q.where(Alert.kind.startswith("line_"), Alert.key.contains(f":{line_id}:"))
         rows = (await db.execute(q.order_by(Alert.id.desc()).limit(limit))).scalars().all()
     order = {"error": 0, "warning": 1, "info": 2}
     if state == "open":  # most serious first, then newest

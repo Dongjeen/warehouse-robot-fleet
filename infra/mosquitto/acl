@@ -14,3 +14,11 @@ pattern write wh/+/robots/%u/cmd/ack
 pattern write wh/+/robots/%u/config/ack
 pattern read wh/+/robots/%u/cmd
 pattern read wh/+/robots/%u/config
+
+# Packaging-line PLC gateways (phase 8): the user name is the line id (e.g. PKG-L1).
+# Write-only: a gateway publishes its own line's tags and status and can subscribe to nothing,
+# so nothing on the network (the dashboard included) can send a command to a machine.
+# (The robot patterns above also match a gateway's name, but the backend only accepts robots
+# from its registry and refuses robot ids that start with PKG-.)
+pattern write wh/+/lines/%u/tags
+pattern write wh/+/lines/%u/status

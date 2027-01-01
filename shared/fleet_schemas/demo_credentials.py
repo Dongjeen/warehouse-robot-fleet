@@ -18,3 +18,13 @@ import hmac
 def demo_password(secret: str, robot_id: str) -> str:
     mac = hmac.new(secret.encode(), f"mqtt-robot-password:{robot_id}".encode(), hashlib.sha256).digest()
     return base64.urlsafe_b64encode(mac).decode().rstrip("=")[:32]
+
+
+def plc_password(secret: str, line_id: str) -> str:
+    """Broker password of a packaging-line PLC gateway (phase 8), from MQTT_DEMO_PLC_SECRET.
+
+    A separate secret from the robots' on purpose: the gateway sits on the plant network next to
+    the machines, and taking it over must not give away any robot's password (and the other way
+    round)."""
+    mac = hmac.new(secret.encode(), f"mqtt-plc-password:{line_id}".encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).decode().rstrip("=")[:32]

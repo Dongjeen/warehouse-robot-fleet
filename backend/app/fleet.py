@@ -72,6 +72,7 @@ class Fleet:
         self._rejected_counts: dict[tuple[str | None, str], int] = {}
         self.dispatcher = None  # orders.engine.Dispatcher, set in main.py
         self.ops = None  # ops.monitor.Operations (pause, maintenance, charging rules, alerts), set in main.py
+        self.lines = None  # lines.service.Lines (packaging-line PLC tags, phase 8), set in main.py
 
     def contains(self, x: float, y: float) -> bool:
         w, h = self.map_size
@@ -114,6 +115,8 @@ class Fleet:
                 self.layout_version = layout.version
             self.configs = await setup_service.current_configs(db)
             entries = await setup_service.password_entries(db)
+            if self.lines is not None:  # PLC gateways of the packaging lines (user name = line id)
+                entries.update(await self.lines.password_entries(db))
         if not write_password_file(self.settings.mqtt_accounts_file, entries):
             log.info("no shared MQTT accounts directory (%s); skipping password file", self.settings.mqtt_accounts_file)
         for rid in [r for r in self.snapshots if r not in self.robot_ids]:
@@ -171,6 +174,8 @@ class Fleet:
                     await client.subscribe(f"{base}/events", qos=1)
                     await client.subscribe(f"{base}/config/ack", qos=1)
                     await client.subscribe(f"{base}/cmd/ack", qos=1)
+                    await client.subscribe(f"wh/{s.site_id}/lines/+/tags", qos=0)  # packaging lines (phase 8)
+                    await client.subscribe(f"wh/{s.site_id}/lines/+/status", qos=1)
                     self.mqtt_connected = True
                     self._client = client
                     log.info("MQTT connected to %s:%s", s.mqtt_host, s.mqtt_port)
@@ -187,6 +192,9 @@ class Fleet:
                 await asyncio.sleep(3)
 
     async def handle(self, topic: str, payload: bytes | bytearray | str) -> None:
+        if self.lines is not None and topic.startswith(f"wh/{self.settings.site_id}/lines/"):
+            await self.lines.handle(topic, payload)
+            return
         info = parse_topic(topic)
         if info is None or info.site != self.settings.site_id:
             await self._reject(None, "bad_topic", {"topic": topic[:200]})

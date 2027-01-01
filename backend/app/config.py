@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     jwt_secret: str = ""
     access_token_ttl_s: int = 15 * 60  # short: a stolen access token is useful for 15 minutes at most
     refresh_token_ttl_s: int = 12 * 3600  # one shift; every refresh rotates it
-    # Refresh cookie gets the Secure flag (send over HTTPS only). Turn on behind HTTPS (Azure).
+    # Refresh cookie gets the Secure flag (send over HTTPS only). Turn on behind HTTPS.
     cookie_secure: bool = False
     # Browsers may open the live WebSocket only from these origins (blocks cross-site WebSocket hijacking).
     allowed_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
@@ -72,6 +72,21 @@ class Settings(BaseSettings):
     task_dwell_s: float = 15.0  # time at the rack slot and the drop-off together
     hold_resend_s: float = 3.0  # a held robot that still moves gets the pause again (and vice versa)
     trip_timeout_s: float = 300.0  # a charger or waiting trip that never arrives is sent again
+
+    # ---- packaging lines (phase 8): PLC tags, OEE, stops
+    # Secret the demo PLC gateways' broker passwords are derived from (separate from the robots').
+    mqtt_demo_plc_secret: str = ""
+    lines_file: str = "/app/layout/lines.json"  # demo lines, registered on first start
+    plant_tz: str = "UTC"  # the plant's time zone, for shift boundaries
+    shift_starts: str = "06:00,14:00,22:00"  # local start of each shift
+    line_max_gap_s: float = 5.0  # a longer gap between two tag messages counts as no data
+    line_offline_after_s: float = 10.0  # no tags for this long -> "no data" stop
+    line_max_clock_skew_s: float = 120.0  # tags stamped further from the server clock are refused
+    line_rules_every_s: float = 2.0
+    line_down_alert_s: float = 180.0  # an unplanned stop longer than this opens an alert
+    line_silent_alert_s: float = 30.0
+    line_reject_alert_pct: float = 3.0  # reject rate over the last 10 minutes
+    line_reject_min_units: int = 100
 
 
 @lru_cache

@@ -51,6 +51,8 @@ jobs:
     env:
       SIM_TIME_SCALE: "5"           # robots drive 5x faster so the order test takes about a minute
       WMS_AUTO_ORDERS_EVERY_S: "0"  # the order test sends its own orders
+      PLC_EVENT_SCALE: "6"          # packaging lines stop more often, so the line test sees stops
+      PLC_DEMO_STOP: "PKG-L1:15:20" # one stop without a reason code for the line test to classify
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
@@ -72,5 +74,7 @@ jobs:
         run: python3 scripts/smoke-security.py || (docker compose logs backend mqtt wms; exit 1)
       - name: operations (fleet pause, maintenance, robot page, "no response" alert after a radio outage)
         run: python3 scripts/smoke-ops.py || (docker compose logs backend simulator; exit 1)
+      - name: packaging lines (PLC tags, OEE, stop reasons by role, gateway ACL)
+        run: python3 scripts/smoke-lines.py || (docker compose logs backend plc mqtt; exit 1)
       - if: always()
         run: docker compose down -v

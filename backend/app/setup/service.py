@@ -555,6 +555,8 @@ async def create_robot(db: AsyncSession, data: dict, password_hash: str) -> Robo
     rid = data["id"]
     if not ROBOT_ID_RE.match(rid):
         raise SetupError("robot id may only use letters, digits, - and _ (max 32)")
+    if rid.upper().startswith("PKG-"):
+        raise SetupError("robot ids starting with PKG- are kept for packaging-line PLC gateways")
     if rid.lower() == "backend":
         raise SetupError("that id is reserved")
     if await db.get(Robot, rid) is not None:

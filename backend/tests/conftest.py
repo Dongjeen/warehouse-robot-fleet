@@ -48,3 +48,5 @@ class WmsAuth(httpx.Auth):
 
 
 WMS = WmsAuth()
+os.environ.setdefault("MQTT_DEMO_PLC_SECRET", "test-demo-plc-secret")
+os.environ.setdefault("LINES_FILE", os.path.join(os.path.dirname(__file__), "../../shared/layout/lines.json"))

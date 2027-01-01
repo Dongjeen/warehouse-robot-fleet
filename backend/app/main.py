@@ -15,6 +15,8 @@ from .config import Settings, get_settings
 from .db import SessionLocal
 from .fleet import Fleet
 from .layout import get_layout
+from .lines import api as lines_api
+from .lines.service import Lines
 from .live import LiveHub
 from .models import Event, MapImage, TelemetrySample
 from .orders import api as orders_api
@@ -31,11 +33,12 @@ hub = LiveHub()
 fleet: Fleet | None = None
 dispatcher: Dispatcher | None = None
 ops: Operations | None = None
+lines: Lines | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global fleet, dispatcher, ops
+    global fleet, dispatcher, ops, lines
     settings = get_settings()
     check_secrets(settings)
     async with SessionLocal() as db:
@@ -47,11 +50,15 @@ async def lifespan(app: FastAPI):
     fleet.dispatcher = dispatcher
     ops = Operations(settings, fleet, hub, dispatcher, publish=fleet.publish_cmd)
     fleet.ops = dispatcher.ops = ops
+    lines = Lines(settings, hub)
+    lines.ops = ops
+    fleet.lines = lines
+    await lines.load()  # before the fleet writes the broker's password file: it holds the gateways too
     await fleet.seed_and_load()
     await ops.load()
     tasks = [asyncio.create_task(fleet.run_mqtt()), asyncio.create_task(fleet.run_watchdog()),
              asyncio.create_task(dispatcher.run()), asyncio.create_task(dispatcher.run_webhooks()),
-             asyncio.create_task(ops.run())]
+             asyncio.create_task(ops.run()), asyncio.create_task(lines.run())]
     yield
     for t in tasks:
         t.cancel()
@@ -74,17 +81,19 @@ def check_secrets(s: Settings) -> None:
         raise RuntimeError("; ".join(problems) + " (see .env.example)")
 
 
-app = FastAPI(title="Warehouse Robot Fleet", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="Warehouse Robot Fleet", version="0.8.0", lifespan=lifespan)
 app.include_router(auth_api.auth)
 app.include_router(auth_api.admin_api)
 app.include_router(setup_api.router)
 app.include_router(orders_api.wms)
 app.include_router(orders_api.orders)
 app.include_router(ops_api.router)
+app.include_router(lines_api.router)
 VIEWER = [Depends(deps.viewer)]
 setup_api.bind(lambda: _fleet(), hub)
 orders_api.bind(lambda: _dispatcher())
 ops_api.bind(lambda: _ops(), lambda: _fleet())
+lines_api.bind(lambda: _lines())
 
 
 def _fleet() -> Fleet:
@@ -102,6 +111,11 @@ def _ops() -> Operations:
     return ops
 
 
+def _lines() -> Lines:
+    assert lines is not None
+    return lines
+
+
 @app.get("/api/health")
 async def health():
     db_ok = True
@@ -111,7 +125,8 @@ async def health():
     except Exception:
         db_ok = False
     f = _fleet()
-    return {"db": db_ok, "mqtt": f.mqtt_connected, "robots_tracked": len(f.snapshots), "browsers": hub.count}
+    return {"db": db_ok, "mqtt": f.mqtt_connected, "robots_tracked": len(f.snapshots),
+            "lines_tracked": len(lines.snaps) if lines else 0, "browsers": hub.count}
 
 
 @app.get("/api/layout", dependencies=VIEWER)

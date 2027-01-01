@@ -1,6 +1,6 @@
 [project]
 name = "fleet-schemas"
-version = "0.3.0"
+version = "0.4.0"
 description = "Shared MQTT message models and topic helpers for the warehouse robot fleet"
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2.14,<3"]

@@ -649,6 +649,17 @@ class Operations:
         log.info("alert %s: %s %s", spec.kind, spec.robot_id or "", spec.message)
         await self.hub.broadcast({"type": "alert", "alert": alert_wire(a)})
 
+    # condition alerts owned by other rule sets (the packaging lines, app/lines)
+    def is_open(self, key: str) -> bool:
+        return key in self._open
+
+    def open_keys(self, kinds: tuple[str, ...]) -> list[str]:
+        return [k for k, (_, kind) in self._open.items() if kind in kinds]
+
+    async def open_condition(self, spec: A.AlertSpec) -> None:
+        if spec.key not in self._open:
+            await self._open_alert(spec)
+
     async def resolve(self, key: str) -> None:
         if key not in self._open:
             return

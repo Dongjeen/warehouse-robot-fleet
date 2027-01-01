@@ -416,3 +416,83 @@ class Alert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+# ====================================================================== packaging lines (phase 8)
+class Line(Base):
+    """A packaging line whose PLC gateway sends PackML tags (shared/fleet_schemas/plc.py).
+    The demo lines come from shared/layout/lines.json on first start."""
+
+    __tablename__ = "lines"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # PKG-L1
+    name: Mapped[str] = mapped_column(String(80))
+    # PBKDF2 hash of the gateway's broker password (derived from MQTT_DEMO_PLC_SECRET)
+    mqtt_password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LineState(Base):
+    """Latest accepted tags of each line, overwritten every second."""
+
+    __tablename__ = "line_state"
+
+    line_id: Mapped[str] = mapped_column(ForeignKey("lines.id", ondelete="CASCADE"), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    seq: Mapped[int] = mapped_column(BigInteger)
+    boot_id: Mapped[str] = mapped_column(String(32))
+    state: Mapped[str] = mapped_column(String(16))  # PackML state
+    mode: Mapped[str] = mapped_column(String(16))
+    category: Mapped[str] = mapped_column(String(16))  # running | down | planned
+    reason_code: Mapped[int] = mapped_column(Integer)
+    cur_speed_ppm: Mapped[float] = mapped_column(Float)
+    rated_speed_ppm: Mapped[float] = mapped_column(Float)
+    processed_count: Mapped[int] = mapped_column(BigInteger)
+    defective_count: Mapped[int] = mapped_column(BigInteger)
+    defect_counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    product: Mapped[str] = mapped_column(String(40))
+    work_order: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    online: Mapped[bool] = mapped_column(default=True)
+
+
+class LineMinute(Base):
+    """Production per line and calendar minute: running time, ideal packs for that time, good
+    packs and rejects by cause. OEE for any window is a sum over these rows plus the stops."""
+
+    __tablename__ = "line_minutes"
+
+    line_id: Mapped[str] = mapped_column(ForeignKey("lines.id", ondelete="CASCADE"), primary_key=True)
+    minute: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    run_s: Mapped[float] = mapped_column(Float, server_default="0")
+    ideal: Mapped[float] = mapped_column(Float, server_default="0")
+    good: Mapped[int] = mapped_column(Integer, server_default="0")
+    rejects: Mapped[int] = mapped_column(Integer, server_default="0")
+    rej_seal: Mapped[int] = mapped_column(Integer, server_default="0")
+    rej_print: Mapped[int] = mapped_column(Integer, server_default="0")
+    rej_weight: Mapped[int] = mapped_column(Integer, server_default="0")
+    rej_zipper: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class LineStop(Base):
+    """A time the line was not running: unplanned (down), planned, or no PLC data. At most one
+    open stop (ended_at NULL) per line. An operator can correct the reason; the PLC's own reason
+    stays in plc_reason_code and the change is in the audit log."""
+
+    __tablename__ = "line_stops"
+    __table_args__ = (
+        Index("ix_line_stops_line_start", "line_id", "started_at"),
+        Index("uq_line_stops_open", "line_id", unique=True, postgresql_where=text("ended_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    line_id: Mapped[str] = mapped_column(ForeignKey("lines.id", ondelete="CASCADE"))
+    category: Mapped[str] = mapped_column(String(16))  # down | planned | no_data
+    reason_code: Mapped[int] = mapped_column(Integer)
+    plc_reason_code: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    product: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    classified_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "note": "Packaging lines of the demo plant (phase 8). The backend registers them on first start; the PLC gateway simulator (plc/plc_sim.py) plays them. Rated speeds are packs per minute for each product.",
+  "lines": [
+    {
+      "id": "PKG-L1",
+      "name": "Line 1 · stand-up pouches",
+      "products": [
+        {"sku": "SUP-250G-ZIP", "rated_ppm": 120},
+        {"sku": "SUP-500G-ZIP", "rated_ppm": 95}
+      ]
+    },
+    {
+      "id": "PKG-L2",
+      "name": "Line 2 · flat bags",
+      "products": [
+        {"sku": "FLAT-1KG", "rated_ppm": 150},
+        {"sku": "FLAT-2KG-HD", "rated_ppm": 130}
+      ]
+    }
+  ]
+}

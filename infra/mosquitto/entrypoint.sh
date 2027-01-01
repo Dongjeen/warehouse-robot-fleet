@@ -5,7 +5,8 @@
 #   robots    the backend writes only their PBKDF2 hashes to /fleet-accounts/robots.passwd
 #             (a shared volume): demo robots get one derived from MQTT_DEMO_ROBOT_SECRET,
 #             robots from the setup screen a random one. The broker never sees a robot's
-#             plain password.
+#             plain password. The packaging-line PLC gateways (PKG-L1, ...) are in the same
+#             file, with passwords derived from MQTT_DEMO_PLC_SECRET.
 #
 # This script merges robots.passwd in and reloads the broker (SIGHUP) whenever it changes.
 # The TLS certificate and key come from the pki service (infra/pki/gen-certs.sh).

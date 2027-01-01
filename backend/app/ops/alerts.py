@@ -38,6 +38,8 @@ SEVERITY = {
     BATTERY_LOW: "warning", BATTERY_CRITICAL: "error", NO_RESPONSE: "error", ROBOT_ERROR: "error",
     TASK_DELAYED: "warning", CHARGER_FULL: "warning",
     CMD_ACK_TIMEOUT: "warning", ORDER_FAILED: "error", CONFIG_REJECTED: "error",
+    # packaging lines (phase 8): condition alerts opened and closed by app/lines (oee.evaluate_line)
+    "line_down": "warning", "line_no_data": "error", "line_rejects": "warning",
 }
 
 
