@@ -15,6 +15,7 @@ Design doc, "관제 대시보드": battery low, no response for 30 s or more, ta
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -97,6 +98,11 @@ def spec(kind: str, message: str, robot_id: str | None = None, order_id: int | N
                      robot_id=robot_id, order_id=order_id, detail=detail or {})
 
 
+def _pct(v: float) -> int:
+    """Rounded down, so 29.8 % reads "29 %" next to a 30 % level, not "30 %"."""
+    return math.floor(v)
+
+
 # ---------------------------------------------------------------------- task timing
 def active_elapsed_s(assigned_at: datetime, paused_s: float, held_since: datetime | None, now: datetime) -> float:
     """How long a task has been running, not counting the time its robot was held (paused,
@@ -132,11 +138,11 @@ def evaluate(robots: list[RobotFacts], tasks: list[TaskFacts], now: datetime, ru
         low = not charging and (r.battery_pct < r.battery_warn_pct
                                 or (low_key in open_keys and r.battery_pct < r.battery_warn_pct + h))
         if critical:  # the stronger alert replaces the weaker one
-            add(spec(BATTERY_CRITICAL, f"Battery {r.battery_pct:.0f}%, at or below the return level "
+            add(spec(BATTERY_CRITICAL, f"Battery {_pct(r.battery_pct)}%, at or below the return level "
                                        f"({r.battery_return_pct:.0f}%)", r.robot_id,
                      detail={"battery_pct": r.battery_pct, "level_pct": r.battery_return_pct}))
         elif low:
-            add(spec(BATTERY_LOW, f"Battery {r.battery_pct:.0f}%, below the warning level ({r.battery_warn_pct:.0f}%)",
+            add(spec(BATTERY_LOW, f"Battery {_pct(r.battery_pct)}%, below the warning level ({r.battery_warn_pct:.0f}%)",
                      r.robot_id, detail={"battery_pct": r.battery_pct, "level_pct": r.battery_warn_pct}))
 
         silent_s = (now - r.last_seen_at).total_seconds()

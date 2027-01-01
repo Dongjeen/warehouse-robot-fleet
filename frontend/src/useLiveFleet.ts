@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { accessToken, refresh } from "./auth";
-import type { LinkState, LiveMessage, Order, RobotState } from "./types";
+import type { FleetState, LinkState, LiveMessage, Order, RobotState } from "./types";
 
 /** Keeps a live map of robot states from the backend WebSocket, reconnecting on drops.
  * The first message on the socket is the access token (a WebSocket can't carry an
@@ -16,6 +16,9 @@ export function useLiveFleet() {
   // latest version of every order the WebSocket told us about (screens merge it into their lists)
   const [orderUpdates, setOrderUpdates] = useState<Record<number, Order>>({});
   const [orderTick, setOrderTick] = useState(0);
+  // fleet pause and every robot's pause / maintenance flags
+  const [fleet, setFleet] = useState<FleetState | null>(null);
+  const [opsTick, setOpsTick] = useState(0); // bumps when a pause / maintenance flag changes
   const retry = useRef(0);
 
   useEffect(() => {
@@ -37,10 +40,17 @@ export function useLiveFleet() {
           retry.current = 0;
           setLink("live");
           setRobots(Object.fromEntries(msg.robots.map((r) => [r.robot_id, r])));
+          if (msg.fleet) setFleet(msg.fleet);
+          setAlertTick((t) => t + 1);
         } else if (msg.type === "robot_state") {
           setRobots((prev) => ({ ...prev, [msg.robot.robot_id]: msg.robot }));
         } else if (msg.type === "alert") {
-          setAlertTick((t) => t + 1); // event list refetches
+          setAlertTick((t) => t + 1); // alert and event lists refetch
+        } else if (msg.type === "event") {
+          setAlertTick((t) => t + 1);
+        } else if (msg.type === "fleet_control") {
+          setFleet(msg.fleet);
+          setOpsTick((t) => t + 1);
         } else if (msg.type === "layout_published") {
           setLayoutVersion(msg.version);
           setSetupTick((t) => t + 1);
@@ -75,5 +85,5 @@ export function useLiveFleet() {
     };
   }, []);
 
-  return { robots, link, alertTick, setupTick, layoutVersion, orderUpdates, orderTick };
+  return { robots, link, alertTick, setupTick, layoutVersion, orderUpdates, orderTick, fleet, setFleet, opsTick };
 }

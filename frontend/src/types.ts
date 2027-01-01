@@ -1,4 +1,4 @@
-export type RobotStatus = "idle" | "moving" | "working" | "charging" | "error" | "offline";
+export type RobotStatus = "idle" | "moving" | "working" | "charging" | "error" | "paused" | "offline";
 
 export interface RobotState {
   robot_id: string;
@@ -11,6 +11,70 @@ export interface RobotState {
   task_id: string | null;
   seq: number;
   last_seen_at: string;
+  mode?: "active" | "maintenance";
+  paused?: boolean; // paused by an operator (this robot)
+  held?: boolean; // should stand still now: own pause, fleet pause or maintenance
+}
+
+export type Severity = "info" | "warning" | "error";
+
+export interface Alert {
+  id: number;
+  kind: string;
+  severity: Severity;
+  robot_id: string | null;
+  order_id: number | null;
+  message: string;
+  detail: Record<string, unknown>;
+  opened_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+  acked_at: string | null;
+  acked_by: string | null;
+  needs_ack: boolean; // closes only when someone acknowledges it
+}
+
+export interface RobotOps {
+  mode: "active" | "maintenance";
+  mode_reason: string | null;
+  mode_changed_at: string | null;
+  mode_changed_by: string | null;
+  paused: boolean;
+  held: boolean;
+  held_since: string | null;
+  trip: { id: string; purpose: "charge" | "park"; target: XY; spot: string | null; acked: boolean; started_at: string } | null;
+  parked: boolean;
+  waiting_for_charger: boolean;
+  charge_until_full: boolean;
+  busy_reason: string | null;
+}
+
+export interface FleetState {
+  paused: boolean;
+  paused_at: string | null;
+  paused_by: string | null;
+  reason: string | null;
+  robots: Record<string, RobotOps>;
+}
+
+export interface RobotDetail {
+  robot: {
+    id: string; model: string; max_speed_mps: number; payload_kg: number; battery_warn_pct: number;
+    battery_return_pct: number; home_charger: string | null; applied_layout_version: number | null;
+    applied_config_id: string | null; applied_at: string | null; config_error: string | null;
+    config_current: boolean; published_layout_version: number | null;
+  };
+  state: RobotState | null;
+  ops: RobotOps;
+  fleet_paused: boolean;
+  task: {
+    id: string; status: string; order_id: number; wms_order_id: string; location_code: string; dropoff: string;
+    order_status: OrderStatus; cost_m: number; assigned_at: string; paused_s: number;
+  } | null;
+  battery: { ts: string; battery_pct: number; status: string }[];
+  alerts: Alert[];
+  events: FleetEvent[];
+  tasks_done: { minutes: number; done: number; failed: number };
 }
 
 export type ZoneType = "rack" | "charger" | "dropoff" | "pickup" | "no_go";
@@ -101,9 +165,11 @@ export interface OrderStats {
 }
 
 export type LiveMessage =
-  | { type: "snapshot"; robots: RobotState[]; user?: { username: string; role: string } }
+  | { type: "snapshot"; robots: RobotState[]; user?: { username: string; role: string }; fleet?: FleetState | null }
   | { type: "robot_state"; robot: RobotState }
-  | { type: "alert"; robot_id: string; alert: string; severity: string; [k: string]: unknown }
+  | { type: "alert"; alert: Alert }
+  | { type: "fleet_control"; fleet: FleetState }
+  | { type: "event"; robot_id: string | null; event: string }
   | { type: "layout_published"; version: number }
   | { type: "config_ack"; robot_id: string; layout_version: number; ok: boolean; current: boolean }
   | { type: "robots_changed" }

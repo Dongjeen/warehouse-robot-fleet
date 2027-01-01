@@ -24,8 +24,11 @@ export function RobotList({ robots, selected, onSelect, orders = {}, colors = {}
           <button className={`robot-card ${r.robot_id === selected ? "selected" : ""}`} onClick={() => onSelect(r.robot_id)}>
             <div className="robot-card-top">
               <span className="robot-id">{r.robot_id}</span>
-              <span className="status-pill" style={{ color: STATUS_COLOR[r.status], borderColor: STATUS_COLOR[r.status] }}>
-                {STATUS_LABEL[r.status]}
+              <span className="robot-tags">
+                {r.mode === "maintenance" && <span className="badge maint">Maintenance</span>}
+                <span className="status-pill" style={{ color: STATUS_COLOR[r.status], borderColor: STATUS_COLOR[r.status] }}>
+                  {STATUS_LABEL[r.status]}
+                </span>
               </span>
             </div>
             <div className="battery">
@@ -47,6 +50,7 @@ export function RobotList({ robots, selected, onSelect, orders = {}, colors = {}
               </p>
             )}
           </button>
+          <a className="robot-more" href={`#/robots/${encodeURIComponent(r.robot_id)}`}>Details →</a>
         </li>
       ))}
     </ul>

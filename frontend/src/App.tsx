@@ -3,6 +3,7 @@ import { Dashboard } from "./Dashboard";
 import { SetupPage } from "./setup/SetupPage";
 import { OrdersPage } from "./OrdersPage";
 import { AuditPage } from "./AuditPage";
+import { RobotPage } from "./RobotPage";
 import { LoginPage } from "./LoginPage";
 import { useLiveFleet } from "./useLiveFleet";
 import { api } from "./api";
@@ -10,13 +11,19 @@ import { can, currentUser, logout, onAuthChange, refresh, type User } from "./au
 import type { Layout } from "./types";
 
 const LINK_TEXT = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting" } as const;
-type Page = "live" | "orders" | "setup" | "audit";
+type Page = "live" | "orders" | "setup" | "audit" | "robot";
 
 function pageFromHash(): Page {
   if (location.hash.startsWith("#/setup")) return "setup";
+  if (location.hash.startsWith("#/robots/")) return "robot";
   if (location.hash.startsWith("#/orders")) return "orders";
   if (location.hash.startsWith("#/audit")) return "audit";
   return "live";
+}
+
+function robotFromHash(): string | null {
+  const m = location.hash.match(/^#\/robots\/([A-Za-z0-9_-]{1,32})/);
+  return m ? m[1] : null;
 }
 
 function orderFromHash(): number | null {
@@ -45,6 +52,7 @@ function Shell({ user }: { user: User }) {
   const live = useLiveFleet();
   const [page, setPage] = useState<Page>(pageFromHash);
   const [orderId, setOrderId] = useState<number | null>(orderFromHash);
+  const [robotId, setRobotId] = useState<string | null>(robotFromHash);
   const [layout, setLayout] = useState<Layout | null>(null);
   const onLayout = useCallback((l: Layout | null) => setLayout(l), []);
   const admin = can("admin", user);
@@ -58,12 +66,13 @@ function Shell({ user }: { user: User }) {
     const onHash = () => {
       setPage(pageFromHash());
       setOrderId(orderFromHash());
+      setRobotId(robotFromHash());
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const shown: Page = (page === "setup" || page === "audit") && !admin ? "live" : page;
+  const shown: Page = ((page === "setup" || page === "audit") && !admin) || (page === "robot" && !robotId) ? "live" : page;
 
   return (
     <div className={`app page-${shown}`}>
@@ -76,7 +85,7 @@ function Shell({ user }: { user: User }) {
           </div>
         </div>
         <nav className="tabs" aria-label="Screens">
-          <a href="#/" className={shown === "live" ? "active" : ""}>Live map</a>
+          <a href="#/" className={shown === "live" || shown === "robot" ? "active" : ""}>Live map</a>
           <a href="#/orders" className={shown === "orders" ? "active" : ""}>Orders</a>
           {admin && <a href="#/setup" className={shown === "setup" ? "active" : ""}>Setup</a>}
           {admin && <a href="#/audit" className={shown === "audit" ? "active" : ""}>Audit</a>}
@@ -91,7 +100,12 @@ function Shell({ user }: { user: User }) {
       </header>
       {shown === "live" && (
         <Dashboard robots={live.robots} alertTick={live.alertTick} layoutVersion={live.layoutVersion} onLayout={onLayout}
-          orderUpdates={live.orderUpdates} orderTick={live.orderTick} />
+          orderUpdates={live.orderUpdates} orderTick={live.orderTick} fleet={live.fleet} onFleet={live.setFleet}
+          canOperate={can("operator", user)} />
+      )}
+      {shown === "robot" && robotId && (
+        <RobotPage robotId={robotId} live={live.robots[robotId]} alertTick={live.alertTick} opsTick={live.opsTick}
+          canOperate={can("operator", user)} />
       )}
       {shown === "orders" && (
         <OrdersPage orderUpdates={live.orderUpdates} orderTick={live.orderTick} selectedId={orderId}
